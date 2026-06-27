@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an idea for Verba
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Suggested solution
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy or security impact
+      description: Does this feature touch API keys, clipboard data, submitted text, or logs?
+    validations:
+      required: false

@@ -1,0 +1,11 @@
+/.env
+/venv
+/config.json
+/verba.log
+/checksums.txt
+__pycache__/
+.ruff_cache/
+/build/
+/dist/
+*.spec
+/installer/
