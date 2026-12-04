@@ -148,7 +148,11 @@ GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_API_URL = "https://api.openai.com/v1"
 MAX_OUTPUT_TOKENS = 4096
 OPENAI_INPUT_LIMITS = {
+    "gpt-4o": 128_000 - MAX_OUTPUT_TOKENS,
+    "gpt-4o-mini": 128_000 - MAX_OUTPUT_TOKENS,
     "gpt-5.4-mini": 400_000 - MAX_OUTPUT_TOKENS,
+    "gpt-5.4-nano": 400_000 - MAX_OUTPUT_TOKENS,
+    "gpt-5.5": 1_050_000 - MAX_OUTPUT_TOKENS,
     "gpt-6-luna": 1_050_000 - MAX_OUTPUT_TOKENS,
     "gpt-6.2-sol": 922_000,
 }
@@ -2062,10 +2066,14 @@ class AIInputWindow(GlassWindow):
 
     def _update_character_count(self):
         self.character_count.setText(
-            t("character_count").format(count=len(self.text_edit.toPlainText()))
+            t("character_count").format(count=len(self._source_text()))
         )
         limit = self._input_limits.get(self._limit_scope)
         self.character_count.setToolTip(t("input_limit").format(limit=limit) if limit else "")
+
+    def _source_text(self):
+        # Qt's toPlainText() also converts non-breaking spaces to regular spaces.
+        return self.text_edit.document().toRawText().replace("\u2029", "\n")
 
     def retranslate(self):
         self.btn_spell.setText(t("mode_spelling"))
@@ -2148,7 +2156,7 @@ class AIInputWindow(GlassWindow):
         self._update_mode()
 
     def submit_text(self):
-        raw = self.text_edit.toPlainText()
+        raw = self._source_text()
         if not raw.strip() or self._busy:
             return
 
@@ -2189,7 +2197,7 @@ class AIInputWindow(GlassWindow):
         self.answer_ready.emit(self._submitted_mode, res)
 
     def _highlight_changes(self, corrected):
-        raw = self.text_edit.toPlainText()
+        raw = self._source_text()
         if raw != self._submitted_raw:
             return
         spans = changed_spans(raw, corrected)
@@ -3006,10 +3014,9 @@ class AppManager(QObject):
             self.win.open_about_requested.connect(self.show_about)
             self.win.support_requested.connect(self.show_support)
             self.win.answer_ready.connect(self.show_answer)
-        if not self.win.isVisible():
-            if self.answer_win is not None:
-                self.answer_win.hide()
-            self.win.prepare()
+        if self.answer_win is not None:
+            self.answer_win.hide()
+        self.win.prepare()
         self._bring_up(self.win)
 
     def show_answer(self, mode, text):

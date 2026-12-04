@@ -21,6 +21,7 @@ loader = importlib.machinery.SourceFileLoader(
 spec = importlib.util.spec_from_loader(loader.name, loader)
 verba = importlib.util.module_from_spec(spec)
 loader.exec_module(verba)
+verba.log.disabled = True
 
 
 class ProviderTests(unittest.TestCase):
@@ -207,8 +208,8 @@ class WindowTests(unittest.TestCase):
         config = verba.normalize_config({"show_answer": True})
         window = verba.AIInputWindow(config)
         self.addCleanup(window.close)
-        source = "  Exampel\n"
-        expected = "  Example\n"
+        source = "  Exampel\u00a0text\n"
+        expected = "  Example\u00a0text\n"
         window.show()
         window.activateWindow()
         window.text_edit.setFocus()
@@ -224,7 +225,7 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(answers.wait(3000))
         self.assertEqual(send.call_count, 1)
         self.assertEqual(window._submitted_raw, source)
-        self.assertEqual(window.text_edit.toPlainText(), source)
+        self.assertEqual(window._source_text(), source)
         self.assertEqual(answers[0], ["spelling", expected])
         self.assertEqual(self.app.clipboard().text(), expected)
         self.assertTrue(window.text_edit.extraSelections())
