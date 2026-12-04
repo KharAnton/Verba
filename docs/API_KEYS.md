@@ -37,10 +37,11 @@ Gemini:
 ## Text length
 
 The editor counts characters locally. Providers measure request size in tokens, and the conversion
-depends on the model, language, and text. Verba learns the model's input limit during the first
-request with a key and model, then asks the provider to count the submitted text and system
-instructions before later generation requests. Models with an unpublished limit are validated
-by the generation API. Account quotas and rate limits are enforced by the provider.
+depends on the model, language, and text. Verba learns the model's input limit on the first
+submission with a key and model. Once the limit is known, Verba asks the provider to count the
+submitted text and system instructions before generation. The app reloads model limits when
+restarted. Models with an unpublished limit are validated by the generation API. Account quotas
+and rate limits are enforced by the provider.
 
 ## Keep keys private
 

@@ -12,8 +12,8 @@ All notable changes to Verba will be documented in this file.
 - Settings: `Show the answer in a window by default` and `Start with Windows` options.
 - The model list in Settings is loaded from the provider for your API key.
 - Ukrainian translations for the multi-provider settings.
-- The editor counts characters. After the first request with a key and model, Verba uses the
-  provider's token count to check future requests where the model's input limit is known.
+- The editor counts characters. Verba learns the model's input limit on the first submission
+  with a key and model, and checks requests in tokens when the limit is known.
 - Updated the provider APIs and model suggestions. Correction and translation preserve source
   formatting, and incomplete or blocked responses are never copied as finished results.
 - Cancelling Settings discards draft changes. Failed saves leave the window open with an error.

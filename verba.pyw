@@ -1575,7 +1575,6 @@ class AiTask(QRunnable):
             if type(limit) is not int or limit <= 0:
                 return
             self.input_limits[self.scope] = limit
-            return
 
         try:
             count = self._count_input_tokens(system_prompt)

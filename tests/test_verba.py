@@ -104,6 +104,7 @@ class ProviderTests(unittest.TestCase):
         task = self.tasks["gemini"]
         with patch.object(verba, "_request_json", side_effect=[
             {"inputTokenLimit": 10},
+            {"totalTokens": 10},
             {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "Hello"}]}}]},
             {"totalTokens": 11},
         ]) as request:
@@ -114,7 +115,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(task.input_limits[task.scope], 10)
             task.run()
             self.assertEqual(failures[0], ["input_limit"])
-            self.assertEqual(request.call_count, 3)
+            self.assertEqual(request.call_count, 4)
             url, _, payload = request.call_args.args
             self.assertTrue(url.endswith(":countTokens"))
             self.assertEqual(payload["generateContentRequest"]["contents"][0]["parts"][0]["text"], self.text)
@@ -218,6 +219,8 @@ class WindowTests(unittest.TestCase):
         window.text_edit.setPlainText(source)
         answers = QSignalSpy(window.answer_ready)
         with patch.object(verba, "get_api_key", return_value="test-key"), patch.object(
+            verba.AiTask, "_count_input_tokens", return_value=18
+        ), patch.object(
             verba.AiTask, "_run_openai", return_value=expected
         ) as send:
             QTest.keyClick(window.text_edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
