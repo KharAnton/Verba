@@ -29,7 +29,10 @@ Use the portable build if you do not want to install the app.
 
 ## Updating
 
-Download the newest installer or portable build from the
-[Releases](https://github.com/KharAnton/Verba/releases) page.
+In Verba 1.1.1 and later, open **About** from the tray menu and choose **Check for updates**.
+For an installed copy, choose **Install and restart** to download and apply the update.
+For a portable copy, choose **Download new version**, save the executable, and exit the
+running copy before opening the new file.
 
-You can also open the About window from the tray menu and check for updates.
+To upgrade from Verba 1.1.0 or earlier, download the matching package from
+[GitHub Releases](https://github.com/KharAnton/Verba/releases).

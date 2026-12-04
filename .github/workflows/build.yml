@@ -99,6 +99,57 @@ jobs:
             throw 'Uninstall left the Verba executable behind'
           }
 
+      - name: Smoke-test background upgrade
+        run: |
+          $oldSetup = Join-Path $env:RUNNER_TEMP 'VerbaSetup-v1.1.0.exe'
+          Invoke-WebRequest 'https://github.com/KharAnton/Verba/releases/download/v1.1.0/VerbaSetup.exe' -OutFile $oldSetup
+          if ((Get-FileHash $oldSetup -Algorithm SHA256).Hash -ne 'ded3cbbbee4c9b91b66a6233bd085326a615a00684d64d3458053d9e66d3e677') {
+            throw 'Upgrade fixture checksum mismatch'
+          }
+          $installDir = Join-Path $env:RUNNER_TEMP 'Verba upgrade'
+          $setupArgs = "/VERYSILENT /NORESTART /SP- /DIR=`"$installDir`""
+          $process = Start-Process $oldSetup -ArgumentList "$setupArgs /TASKS=startup" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+
+          $exe = Join-Path $installDir 'Verba.exe'
+          python -c "import runpy, sys; from pathlib import Path; module = runpy.run_path('verba.pyw'); sys.frozen = True; sys.executable = sys.argv[1]; assert module['installed_verba_dir']() == Path(sys.executable).parent.resolve()" $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          Remove-ItemProperty -LiteralPath $runKey -Name Verba
+          $configDir = Join-Path $env:APPDATA 'Verba'
+          New-Item -ItemType Directory -Force $configDir | Out-Null
+          $configPath = Join-Path $configDir 'config.json'
+          Set-Content -LiteralPath $configPath -Value '{"show_answer":true}'
+          $configHash = (Get-FileHash $configPath -Algorithm SHA256).Hash
+          $oldApp = Start-Process $exe -PassThru
+          if ($oldApp.WaitForExit(2000)) { throw 'Upgrade fixture exited on startup' }
+
+          $upgrade = Start-Process 'installer\VerbaSetup.exe' -ArgumentList "$setupArgs /VERBAUPDATE=1" -PassThru
+          try {
+            if ($upgrade.WaitForExit(1500)) { throw 'Installer did not wait for the running copy' }
+          } finally {
+            Stop-Process -Id $oldApp.Id -ErrorAction SilentlyContinue
+            [void]$oldApp.WaitForExit(5000)
+          }
+          if (-not $upgrade.WaitForExit(90000) -or $upgrade.ExitCode -ne 0) {
+            throw 'Background installer failed'
+          }
+          $restart = Get-Process | Where-Object { $_.ProcessName -eq 'Verba' -and $_.Path -eq $exe }
+          if (-not $restart) { throw 'Background installer did not restart Verba' }
+          $restart | Stop-Process
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{A6F3C2E1-5B4D-4E8A-9C7F-2D1E0B3A4C5D}_is1'
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          if ((Get-ItemPropertyValue $uninstallKey -Name DisplayVersion) -ne $version) {
+            throw 'Background installer registered the wrong version'
+          }
+          if ((Get-Item -LiteralPath $runKey).GetValueNames() -contains 'Verba') {
+            throw 'Background update changed the Windows startup preference'
+          }
+          if ((Get-FileHash $configPath -Algorithm SHA256).Hash -ne $configHash) {
+            throw 'Background update changed the user configuration'
+          }
+
       - name: Generate release checksums
         run: ./scripts/make_checksums.ps1
 

@@ -3,14 +3,17 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import ExitStack
+from dataclasses import dataclass
 from functools import partial
-from hashlib import sha256
+from hashlib import file_digest, sha256
+from pathlib import Path
 
 import keyboard
 import keyring
@@ -23,6 +26,7 @@ from PyQt6.QtCore import (
     QPointF,
     QPropertyAnimation,
     QRunnable,
+    QStandardPaths,
     Qt,
     QThreadPool,
     QTimer,
@@ -51,6 +55,7 @@ from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
@@ -70,13 +75,17 @@ from PyQt6.QtWidgets import (
 
 APP_NAME = "Verba"
 APP_AUMID = "Verba"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 SINGLE_INSTANCE_KEY = "verba_single_instance"
+UNINSTALL_KEY = (
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+    r"\{A6F3C2E1-5B4D-4E8A-9C7F-2D1E0B3A4C5D}_is1"
+)
 
 GITHUB_REPO = "KharAnton/Verba"
 GITHUB_URL = f"https://github.com/{GITHUB_REPO}"
-RELEASES_PAGE_URL = f"{GITHUB_URL}/releases"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+RELEASE_TAG_RE = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -363,10 +372,19 @@ TR = {
         "btn_check_updates": "Перевірити оновлення",
         "btn_checking": "Перевірка…",
         "btn_download": "Завантажити нову версію",
+        "btn_install_update": "Встановити й перезапустити",
+        "btn_open_download": "Відкрити папку завантаження",
         "btn_github": "Сторінка на GitHub",
         "update_latest": "У вас встановлено останню версію.",
         "update_available": "Доступна нова версія: {ver}",
         "update_failed": "Не вдалося перевірити оновлення. Перевірте інтернет.",
+        "update_no_package": "Для цієї версії поки немає пакета оновлення.",
+        "update_downloading": "Завантаження оновлення… {percent}%",
+        "update_downloaded": "Завантажено {name}. Закрийте Verba, щоб відкрити нову версію.",
+        "update_download_failed": "Не вдалося завантажити або перевірити пакет. Спробуйте ще раз.",
+        "update_install_failed": "Не вдалося запустити інсталятор. Спробуйте ще раз.",
+        "update_wait": "Дочекайтеся завершення запиту до AI й натисніть «Встановити й перезапустити».",
+        "update_target_running": "Виберіть інше ім’я файлу. Ця копія Verba зараз працює.",
     },
     "en": {
         "mode_spelling": "Correct Text",
@@ -440,10 +458,19 @@ TR = {
         "btn_check_updates": "Check for updates",
         "btn_checking": "Checking…",
         "btn_download": "Download new version",
+        "btn_install_update": "Install and restart",
+        "btn_open_download": "Open downloads folder",
         "btn_github": "GitHub page",
         "update_latest": "You have the latest version.",
         "update_available": "A new version is available: {ver}",
         "update_failed": "Could not check for updates. Check your connection.",
+        "update_no_package": "An update package is currently unavailable for this release.",
+        "update_downloading": "Downloading the update… {percent}%",
+        "update_downloaded": "Downloaded {name}. Exit Verba before opening the new version.",
+        "update_download_failed": "Could not download or verify the update. Try again.",
+        "update_install_failed": "Could not start the installer. Try again.",
+        "update_wait": "Wait for the AI request to finish, then choose Install and restart.",
+        "update_target_running": "Choose a different file name. This copy of Verba is running.",
     },
 }
 
@@ -1668,32 +1695,148 @@ class AiTask(QRunnable):
         )
 
 
-class UpdateSignals(QObject):
-    finished = pyqtSignal(str)
+@dataclass(frozen=True, slots=True)
+class UpdatePackage:
+    url: str
+    size: int
+    digest: str
+
+
+def release_update(data, installed):
+    tag = data.get("tag_name")
+    if not isinstance(tag, str) or not RELEASE_TAG_RE.fullmatch(tag):
+        raise ValueError("Unexpected release tag")
+    if data.get("draft") or data.get("prerelease"):
+        raise ValueError("Expected a published stable release")
+    name = "VerbaSetup.exe" if installed else "Verba.exe"
+    url = f"{GITHUB_URL}/releases/download/{tag}/{name}"
+    for asset in data.get("assets", []):
+        if asset.get("name") != name or asset.get("state") != "uploaded":
+            continue
+        size = asset.get("size")
+        digest = asset.get("digest")
+        if (asset.get("browser_download_url") == url and type(size) is int and size > 0
+                and isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
+            return tag, UpdatePackage(url, size, digest.removeprefix("sha256:"))
+    return tag, None
+
+
+def installed_verba_dir():
+    if not autostart_supported() or not getattr(sys, "frozen", False):
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0,
+            winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+        ) as key:
+            location, _ = winreg.QueryValueEx(key, "InstallLocation")
+        directory = Path(location).resolve(strict=True)
+        if directory.is_dir() and (directory / "Verba.exe").resolve() == Path(sys.executable).resolve():
+            return directory
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+class ReleaseAssetRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        url = urllib.parse.urlsplit(newurl)
+        if url.scheme != "https" or url.netloc not in (
+            "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+        ):
+            raise OSError("Unexpected release download redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download_update(package, destination, progress):
+    """Verify the complete asset before making the destination visible."""
+    digest = sha256()
+    received = percent = 0
+    pending_path = None
+    request = urllib.request.Request(package.url, headers={"User-Agent": APP_NAME})
+    opener = urllib.request.build_opener(ReleaseAssetRedirects())
+    try:
+        with opener.open(request, timeout=30) as response, tempfile.NamedTemporaryFile(
+            dir=destination.parent, prefix=".verba-update-", delete=False
+        ) as pending:
+            pending_path = Path(pending.name)
+            for block in iter(lambda: response.read(256 * 1024), b""):
+                received += len(block)
+                if received > package.size:
+                    raise ValueError("Release asset exceeded its declared size")
+                digest.update(block)
+                pending.write(block)
+                current = received * 100 // package.size
+                if current != percent:
+                    percent = current
+                    progress(percent)
+        if received != package.size or digest.hexdigest() != package.digest:
+            raise ValueError("Release asset failed integrity check")
+        pending_path.replace(destination)
+        pending_path = None
+    finally:
+        if pending_path is not None:
+            pending_path.unlink(missing_ok=True)
+
+
+def launch_update_installer(path, package, install_dir):
+    with path.open("rb") as installer:
+        if file_digest(installer, "sha256").hexdigest() != package.digest:
+            raise ValueError("Installer failed integrity check")
+    subprocess.Popen(
+        [str(path), "/VERYSILENT", "/NORESTART", "/SP-", "/VERBAUPDATE=1",
+         f"/DIR={install_dir}"],
+        cwd=path.parent,
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+    )
+
+
+class UpdateCheckSignals(QObject):
+    finished = pyqtSignal(str, object)
     error = pyqtSignal()
 
 
 class UpdateCheckTask(QRunnable):
-    def __init__(self):
+    def __init__(self, installed):
         super().__init__()
-        self.signals = UpdateSignals()
+        self.installed = installed
+        self.signals = UpdateCheckSignals()
 
     def run(self):
         try:
-            import urllib.request
-            req = urllib.request.Request(
-                RELEASES_API_URL,
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "User-Agent": APP_NAME,
-                },
+            data = _request_json(
+                RELEASES_API_URL, {"Accept": "application/vnd.github+json"}, timeout=10,
             )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.load(resp)
-            self.signals.finished.emit((data.get("tag_name") or "").strip())
+            self.signals.finished.emit(*release_update(data, self.installed))
         except Exception:
             log.warning("update check failed", exc_info=True)
             self.signals.error.emit()
+
+
+class UpdateDownloadSignals(QObject):
+    finished = pyqtSignal()
+    progress = pyqtSignal(int)
+    error = pyqtSignal()
+
+
+class UpdateDownloadTask(QRunnable):
+    def __init__(self, package, destination):
+        super().__init__()
+        self.package = package
+        self.destination = destination
+        self.signals = UpdateDownloadSignals()
+
+    def run(self):
+        try:
+            self.destination.parent.mkdir(parents=True, exist_ok=True)
+            download_update(self.package, self.destination, self.signals.progress.emit)
+        except Exception:
+            log.warning("update download failed", exc_info=True)
+            self.signals.error.emit()
+        else:
+            self.signals.finished.emit()
 
 
 class HotkeyManager(QObject):
@@ -2803,9 +2946,18 @@ class SettingsWindow(GlassWindow):
 
 
 class AboutWindow(GlassWindow):
-    def __init__(self):
+    def __init__(self, can_restart):
         super().__init__(420, 460)
 
+        self.can_restart = can_restart
+        self.install_dir = installed_verba_dir()
+        self._operation = ""
+        self._tag = ""
+        self._package = None
+        self._destination = None
+        self._ready_path = None
+        self._status = ""
+        self._status_values = {}
         self.center_on_screen()
 
         layout = QVBoxLayout(self.container)
@@ -2861,7 +3013,7 @@ class AboutWindow(GlassWindow):
 
         self.update_btn = QPushButton()
         self.update_btn.setStyleSheet(primary_btn_style(16, 14))
-        self.update_btn.clicked.connect(self._open_releases)
+        self.update_btn.clicked.connect(self._apply_update)
         self.update_btn.hide()
         layout.addWidget(self.update_btn)
 
@@ -2885,46 +3037,118 @@ class AboutWindow(GlassWindow):
     def retranslate(self):
         self.version_label.setText(f"{t('about_version')} {APP_VERSION}")
         self.tagline_label.setText(t("about_tagline"))
-        self.check_btn.setText(t("btn_check_updates"))
-        self.update_btn.setText(t("btn_download"))
         self.github_btn.setText(t("btn_github"))
+        self.close_btn.setToolTip(t("tip_close"))
+        self._refresh_update_controls()
 
     def prepare(self):
         self.retranslate()
-        self.status_label.hide()
-        self.update_btn.hide()
-        self.check_btn.setEnabled(True)
-        self.check_btn.setText(t("btn_check_updates"))
         self.fade_in()
 
+    def _refresh_update_controls(self):
+        self.status_label.setText(t(self._status).format(**self._status_values) if self._status else "")
+        self.status_label.setVisible(bool(self._status))
+        self.check_btn.setEnabled(not self._operation)
+        self.check_btn.setText(t("btn_checking" if self._operation == "check" else "btn_check_updates"))
+        label = "btn_install_update" if self.install_dir else "btn_download"
+        if self._ready_path is not None and not self.install_dir:
+            label = "btn_open_download"
+        self.update_btn.setText(t(label))
+        self.update_btn.setVisible(self._package is not None and not self._operation)
+
+    def _set_update_status(self, key="", **values):
+        self._status = key
+        self._status_values = values
+        self._refresh_update_controls()
+
     def _check_updates(self):
-        self.check_btn.setEnabled(False)
-        self.check_btn.setText(t("btn_checking"))
-        self.update_btn.hide()
-        self.status_label.hide()
-        task = UpdateCheckTask()
+        if self._operation:
+            return
+        self._operation = "check"
+        self._ready_path = None
+        self._package = None
+        self._set_update_status()
+        task = UpdateCheckTask(self.install_dir is not None)
         task.signals.finished.connect(self._on_update_result)
         task.signals.error.connect(self._on_update_error)
         QThreadPool.globalInstance().start(task)
 
-    def _on_update_result(self, tag):
-        self.check_btn.setEnabled(True)
-        self.check_btn.setText(t("btn_check_updates"))
-        if tag and is_newer_version(tag, APP_VERSION):
-            self.status_label.setText(t("update_available").format(ver=tag))
-            self.update_btn.show()
+    def _on_update_result(self, tag, package):
+        self._operation = ""
+        if not is_newer_version(tag, APP_VERSION):
+            self._set_update_status("update_latest")
+        elif package is None:
+            self._set_update_status("update_no_package")
         else:
-            self.status_label.setText(t("update_latest"))
-        self.status_label.show()
+            self._tag, self._package = tag, package
+            self._set_update_status("update_available", ver=tag)
 
     def _on_update_error(self):
-        self.check_btn.setEnabled(True)
-        self.check_btn.setText(t("btn_check_updates"))
-        self.status_label.setText(t("update_failed"))
-        self.status_label.show()
+        self._operation = ""
+        self._set_update_status("update_failed")
 
-    def _open_releases(self):
-        QDesktopServices.openUrl(QUrl(RELEASES_PAGE_URL))
+    def _apply_update(self):
+        if self._operation or self._package is None:
+            return
+        if self._ready_path is not None:
+            if self.install_dir:
+                self._install_downloaded_update()
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._ready_path.parent)))
+            return
+        if self.install_dir:
+            local = os.environ.get("LOCALAPPDATA")
+            directory = Path(local) / APP_NAME if local else Path(_config_dir())
+            destination = directory / "updates" / "VerbaSetup.exe"
+        else:
+            directory = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+            name, _ = QFileDialog.getSaveFileName(
+                self, t("btn_download"), str(Path(directory) / f"Verba-{self._tag}.exe"),
+                "Windows (*.exe)",
+            )
+            if not name:
+                return
+            destination = Path(name)
+            if destination.resolve() == Path(sys.executable).resolve():
+                self._set_update_status("update_target_running")
+                return
+
+        self._destination = destination
+        self._operation = "download"
+        self._on_download_progress(0)
+        task = UpdateDownloadTask(self._package, destination)
+        task.signals.progress.connect(self._on_download_progress)
+        task.signals.finished.connect(self._on_download_finished)
+        task.signals.error.connect(self._on_download_failed)
+        QThreadPool.globalInstance().start(task)
+
+    def _on_download_progress(self, percent):
+        self._set_update_status("update_downloading", percent=percent)
+
+    def _on_download_finished(self):
+        self._operation = ""
+        self._ready_path = self._destination
+        if self.install_dir:
+            self._install_downloaded_update()
+        else:
+            self._set_update_status("update_downloaded", name=self._ready_path.name)
+
+    def _on_download_failed(self):
+        self._operation = ""
+        self._set_update_status("update_download_failed")
+
+    def _install_downloaded_update(self):
+        if not self.can_restart():
+            self._set_update_status("update_wait")
+            return
+        try:
+            launch_update_installer(self._ready_path, self._package, self.install_dir)
+        except (OSError, ValueError):
+            log.warning("could not launch update installer", exc_info=True)
+            self._ready_path = None
+            self._set_update_status("update_install_failed")
+            return
+        QApplication.quit()
 
     def _open_github(self):
         QDesktopServices.openUrl(QUrl(GITHUB_URL))
@@ -3045,9 +3269,12 @@ class AppManager(QObject):
 
     def show_about(self):
         if self.about_win is None:
-            self.about_win = AboutWindow()
+            self.about_win = AboutWindow(self._can_restart)
         self.about_win.prepare()
         self._bring_up(self.about_win)
+
+    def _can_restart(self):
+        return self.win is None or not self.win._busy
 
     def open_donation(self, option_id, checked=False):
         option = donation_option(option_id)
@@ -3068,7 +3295,9 @@ class AppManager(QObject):
             self.win._limit_scope = None
             self.win.retranslate()
         if previous_language != _LANG:
-            for name in ("settings_win", "about_win", "answer_win", "support_win"):
+            if self.about_win is not None:
+                self.about_win.retranslate()
+            for name in ("settings_win", "answer_win", "support_win"):
                 window = getattr(self, name)
                 if window is not None:
                     window.hide()

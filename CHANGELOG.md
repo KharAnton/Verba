@@ -2,6 +2,12 @@
 
 All notable changes to Verba will be documented in this file.
 
+## v1.1.1 - 2026-12-04
+
+- About downloads the Windows update directly and verifies its SHA-256 checksum.
+- Installed copies apply the update in the background and restart Verba.
+- Portable copies download a separate executable to a location you choose.
+
 ## v1.1.0 - 2026-12-04
 
 - New look that follows the Verba design system: round header buttons, a separate language row

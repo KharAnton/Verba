@@ -1,5 +1,5 @@
 #define MyAppName "Verba"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Anton Kharchenko"
 #define MyAppURL "https://github.com/KharAnton/Verba"
 #define MyAppExeName "Verba.exe"
@@ -37,6 +37,8 @@ english.AdditionalOptions=Additional options:
 ukrainian.AdditionalOptions=Додаткові параметри:
 english.AutoStart=Start {#MyAppName} automatically when Windows starts
 ukrainian.AutoStart=Запускати {#MyAppName} автоматично при старті Windows
+english.UpdateCloseFailed=Close Verba and run the update installer again.
+ukrainian.UpdateCloseFailed=Закрийте Verba й запустіть інсталятор оновлення ще раз.
 
 [Tasks]
 Name: "startup"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:AdditionalOptions}"
@@ -50,15 +52,40 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: startup
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#MyAppName}"; Flags: deletevalue; Tasks: not startup; Check: RunsInstalledVerba
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: startup; Check: not IsVerbaUpdate
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#MyAppName}"; Flags: deletevalue; Tasks: not startup; Check: not IsVerbaUpdate and RunsInstalledVerba
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: IsVerbaUpdate
 
 [Code]
 const
   StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  VerbaMutex = 'verba_single_instance_mutex';
+
+function IsVerbaUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:VERBAUPDATE|0}') = '1');
+end;
+
+function InitializeSetup: Boolean;
+var
+  Attempt: Integer;
+begin
+  Result := True;
+  if not IsVerbaUpdate then
+    Exit;
+
+  for Attempt := 1 to 450 do
+  begin
+    if not CheckForMutexes(VerbaMutex) then
+      Exit;
+    Sleep(100);
+  end;
+  SuppressibleMsgBox(CustomMessage('UpdateCloseFailed'), mbError, MB_OK, IDOK);
+  Result := False;
+end;
 
 procedure InitializeWizard;
 begin

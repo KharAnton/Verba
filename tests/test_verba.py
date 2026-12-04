@@ -1,9 +1,11 @@
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -180,10 +182,98 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(verba.changed_spans(original, original), [])
 
 
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.tag = "v1.1.2"
+        self.content = b"example Windows release asset"
+        self.digest = sha256(self.content).hexdigest()
+
+    def asset(self, name):
+        return {
+            "name": name, "state": "uploaded", "size": len(self.content),
+            "browser_download_url": f"{verba.GITHUB_URL}/releases/download/{self.tag}/{name}",
+            "digest": f"sha256:{self.digest}",
+        }
+
+    def test_release_uses_matching_verified_asset(self):
+        setup = self.asset("VerbaSetup.exe")
+        portable = self.asset("Verba.exe")
+        release = {"tag_name": self.tag, "assets": [setup, portable]}
+        for installed, asset in ((True, setup), (False, portable)):
+            tag, package = verba.release_update(release, installed)
+            self.assertEqual(tag, self.tag)
+            self.assertEqual(package.url, asset["browser_download_url"])
+            self.assertEqual(package.digest, self.digest)
+        setup["browser_download_url"] = "https://example.com/VerbaSetup.exe"
+        self.assertIsNone(verba.release_update(release, True)[1])
+        del portable["digest"]
+        self.assertIsNone(verba.release_update(release, False)[1])
+        with self.assertRaises(ValueError):
+            verba.release_update({**release, "prerelease": True}, False)
+
+    def test_corrupted_download_preserves_existing_file_and_cleans_temp_file(self):
+        asset = self.asset("Verba.exe")
+        package = verba.release_update({"tag_name": self.tag, "assets": [asset]}, False)[1]
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "Verba.exe"
+            target.write_bytes(b"existing file")
+            opener = Mock()
+            opener.open.return_value = io.BytesIO(b"x" * len(self.content))
+            with patch.object(verba.urllib.request, "build_opener", return_value=opener):
+                with self.assertRaises(ValueError):
+                    verba.download_update(package, target, Mock())
+            self.assertEqual(target.read_bytes(), b"existing file")
+            self.assertEqual(list(Path(root).iterdir()), [target])
+
+            opener.open.return_value = io.BytesIO(self.content)
+            progress = Mock()
+            with patch.object(verba.urllib.request, "build_opener", return_value=opener):
+                verba.download_update(package, target, progress)
+            self.assertEqual(target.read_bytes(), self.content)
+            progress.assert_called_with(100)
+
+    def test_installer_is_verified_again_before_launch(self):
+        asset = self.asset("VerbaSetup.exe")
+        package = verba.release_update({"tag_name": self.tag, "assets": [asset]}, True)[1]
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "VerbaSetup.exe"
+            target.write_bytes(b"tampered since download")
+            with patch.object(verba.subprocess, "Popen") as start:
+                with self.assertRaises(ValueError):
+                    verba.launch_update_installer(target, package, Path(root))
+                start.assert_not_called()
+                target.write_bytes(self.content)
+                verba.launch_update_installer(target, package, Path(root))
+                args = start.call_args.args[0]
+                self.assertIn("/VERBAUPDATE=1", args)
+                self.assertIn(f"/DIR={root}", args)
+                self.assertEqual(start.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+
 class WindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication([])
+
+    def test_installed_update_waits_for_current_request_before_restarting(self):
+        can_restart = Mock(return_value=False)
+        directory = Path("example installation")
+        with patch.object(verba, "installed_verba_dir", return_value=directory):
+            window = verba.AboutWindow(can_restart)
+        self.addCleanup(window.close)
+        window._ready_path = Path("VerbaSetup.exe")
+        window._package = Mock()
+        with patch.object(verba, "launch_update_installer") as launch, patch.object(
+            QApplication, "quit"
+        ) as quit_app:
+            window._apply_update()
+            self.assertEqual(window._status, "update_wait")
+            launch.assert_not_called()
+            quit_app.assert_not_called()
+            can_restart.return_value = True
+            window._apply_update()
+            launch.assert_called_once_with(window._ready_path, window._package, directory)
+            quit_app.assert_called_once()
 
     def test_cancelled_provider_edits_and_stale_catalog_results_stay_out_of_config(self):
         config = verba.normalize_config(None)
