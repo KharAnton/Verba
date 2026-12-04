@@ -8,9 +8,7 @@ if not exist "venv\Scripts\activate.bat" (
 
 call venv\Scripts\activate.bat
 
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt || goto :error
-python -m pip install --upgrade pyinstaller pillow || goto :error
+python -m pip install -r requirements-build.txt || goto :error
 
 pyinstaller --noconfirm --onefile --windowed ^
   --name "Verba" ^

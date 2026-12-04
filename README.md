@@ -57,7 +57,11 @@ API keys locally in Windows Credential Manager.
 - Use a global hotkey from any Windows app.
 - Choose English or Ukrainian for the interface.
 - Choose OpenAI, Anthropic, or Gemini.
-- Select a suggested model or enter a custom model ID.
+- Pick a model from the provider's current list (loaded with your API key) or enter a custom model ID.
+- See the character count while editing. For known model limits, later requests are checked in
+  tokens before generation.
+- Show the result in an answer window, with corrected words highlighted in the original text.
+- Start automatically with Windows (toggle in Settings).
 - Store provider API keys locally through Windows Credential Manager.
 - Check for new versions from the built-in About window.
 
@@ -75,7 +79,7 @@ API keys locally in Windows Credential Manager.
 
 ## Requirements
 
-- Windows 10 or Windows 11.
+- Windows 10 version 1809 or later, or Windows 11.
 - An API key for OpenAI, Anthropic, or Gemini.
 
 ## Quick install
@@ -111,9 +115,15 @@ See the full installation guide in [docs/INSTALL.md](docs/INSTALL.md).
 5. Press `Ctrl + Enter`.
 6. Paste the result with `Ctrl + V`.
 
-You can change the hotkey, default action, translation language, interface language, and model
-in `Settings`. Open the `?` (About) window to read a short description of the app and check for
-updates.
+Tick `Show answer` to see the result in a separate window, with the corrected words highlighted in
+your original text. Hover over the character count to see the model's input limit after Verba
+determines it.
+
+You can change the provider, API key, model, default action, translation language, hotkey,
+interface language, whether the answer window opens by default, and whether Verba starts with
+Windows in `Settings`. The model list is loaded from your provider for your API key, so new
+models appear there automatically. Open the `?`
+(About) window to read a short description of the app and check for updates.
 
 ## Documentation
 
@@ -142,7 +152,7 @@ Requires Python 3.11+ on Windows.
 
 - `build.bat` builds the portable `dist\Verba.exe`.
 - `build_installer.bat` builds the app and packages `installer\VerbaSetup.exe`. It needs
-  [Inno Setup 6](https://jrsoftware.org/isdl.php).
+  [Inno Setup](https://jrsoftware.org/isdl.php).
 
 ## License
 

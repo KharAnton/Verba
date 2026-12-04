@@ -11,7 +11,6 @@ feedback and maintenance needs.
 - Optional auto-paste mode.
 - Custom user prompts.
 - Logs without sensitive text.
-- Polish Ukrainian translations for multi-provider settings.
 
 ## Later
 

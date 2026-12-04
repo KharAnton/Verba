@@ -34,7 +34,7 @@ python verba.pyw
 
 The portable executable is created at `dist\Verba.exe`.
 
-To build the installer, install Inno Setup 6 and run:
+To build the installer, install Inno Setup and run:
 
 ```powershell
 .\build_installer.bat
@@ -43,4 +43,4 @@ To build the installer, install Inno Setup 6 and run:
 ## Pull requests
 
 Please describe what changed, how you tested it, and whether the change affects privacy,
-security, clipboard behavior, or the OpenAI API key.
+security, clipboard behavior, or a provider API key.

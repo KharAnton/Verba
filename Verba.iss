@@ -1,5 +1,5 @@
 #define MyAppName "Verba"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Anton Kharchenko"
 #define MyAppURL "https://github.com/KharAnton/Verba"
 #define MyAppExeName "Verba.exe"
@@ -50,10 +50,35 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#MyAppName}"; Flags: deletevalue; Tasks: not startup; Check: RunsInstalledVerba
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{userappdata}\{#MyAppName}"
+[Code]
+const
+  StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+procedure InitializeWizard;
+begin
+  if not WizardSilent and FileExists(AddBackslash(WizardDirValue) + '{#MyAppExeName}') then
+    if RegValueExists(HKCU, StartupKey, '{#MyAppName}') then
+      WizardSelectTasks('startup')
+    else
+      WizardSelectTasks('!startup');
+end;
+
+function RunsInstalledVerba: Boolean;
+var
+  Command: String;
+begin
+  Result := RegQueryStringValue(HKCU, StartupKey, '{#MyAppName}', Command) and
+    SameText(RemoveQuotes(Command), ExpandConstant('{app}\{#MyAppExeName}'));
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if (Step = usUninstall) and RunsInstalledVerba then
+    RegDeleteValue(HKCU, StartupKey, '{#MyAppName}');
+end;

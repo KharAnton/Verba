@@ -19,22 +19,28 @@ Each provider uses its own API key. Keys are stored locally in Windows Credentia
 OpenAI:
 
 - `gpt-5.4-mini`
-- `gpt-5.5`
-- `gpt-5.4-nano`
-- `gpt-4o-mini`
-- `gpt-4o`
+- `gpt-6-luna`
+- `gpt-6.2-sol`
 
 Anthropic:
 
-- `claude-sonnet-4-6`
-- `claude-haiku-4-5`
-- `claude-opus-4-8`
+- `claude-haiku-5-5`
+- `claude-sonnet-5-5`
+- `claude-opus-5-5`
 
 Gemini:
 
-- `gemini-3.5-flash`
-- `gemini-3.1-pro`
-- `gemini-3-flash`
+- `gemini-3.5-flash-lite`
+- `gemini-3.8-flash`
+- `gemini-4-neon`
+
+## Text length
+
+The editor counts characters locally. Providers measure request size in tokens, and the conversion
+depends on the model, language, and text. Verba learns the model's input limit during the first
+request with a key and model, then asks the provider to count the submitted text and system
+instructions before later generation requests. Models with an unpublished limit are validated
+by the generation API. Account quotas and rate limits are enforced by the provider.
 
 ## Keep keys private
 

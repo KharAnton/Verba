@@ -2,6 +2,23 @@
 
 All notable changes to Verba will be documented in this file.
 
+## v1.1.0 - 2026-12-04
+
+- New look that follows the Verba design system: round header buttons, a separate language row
+  for translation, rounded tray menu, and updated settings layout.
+- `Show answer` option: the result opens in an answer window (`Copy again` / `Done`), and the
+  corrected words are highlighted in the original text.
+- New `Support the author` window with PayPal, Ko-fi, and Buy Me a Coffee.
+- Settings: `Show the answer in a window by default` and `Start with Windows` options.
+- The model list in Settings is loaded from the provider for your API key.
+- Ukrainian translations for the multi-provider settings.
+- The editor counts characters. After the first request with a key and model, Verba uses the
+  provider's token count to check future requests where the model's input limit is known.
+- Updated the provider APIs and model suggestions. Correction and translation preserve source
+  formatting, and incomplete or blocked responses are never copied as finished results.
+- Cancelling Settings discards draft changes. Failed saves leave the window open with an error.
+- Updated the Windows build dependencies and added regression tests for provider requests and the UI.
+
 ## v1.0.0 - 2026-06-27
 
 First public release.

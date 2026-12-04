@@ -1,6 +1,6 @@
 # Install Verba
 
-Verba supports Windows 10 and Windows 11.
+Verba supports Windows 10 version 1809 or later and Windows 11.
 
 ## Installer
 

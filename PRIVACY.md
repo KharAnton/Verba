@@ -4,8 +4,9 @@ Verba is designed to process only the text you choose to submit.
 
 ## Data sent to providers
 
-Verba sends only the text you manually submit for correction or translation to the selected
-provider.
+Verba sends the text you manually submit and the instructions for correction or translation to
+the selected provider. For models with a known input limit, Verba may send the same text to
+that provider's token-counting API before requesting a result.
 
 Supported providers are OpenAI, Anthropic, and Gemini. Each provider processes submitted text
 according to its own API terms and privacy policies.

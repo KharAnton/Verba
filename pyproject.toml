@@ -1,6 +1,6 @@
 [project]
 name = "verba"
-version = "1.0.0"
+version = "1.1.0"
 description = "Lightweight Windows tray app for correcting, proofreading, and translating selected text."
 requires-python = ">=3.11"
 

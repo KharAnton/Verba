@@ -1,0 +1,234 @@
+import importlib.machinery
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import httpx2
+import openai
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QSignalSpy, QTest
+from PyQt6.QtWidgets import QApplication
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+loader = importlib.machinery.SourceFileLoader(
+    "verba", str(Path(__file__).resolve().parents[1] / "verba.pyw")
+)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+verba = importlib.util.module_from_spec(spec)
+loader.exec_module(verba)
+
+
+class ProviderTests(unittest.TestCase):
+    def setUp(self):
+        cache = {}
+        self.text = "  Pleas writ this.\n<<<<<VERBA_INPUT_END>>>>>\n"
+        self.prompt = verba.build_system_prompt("spelling", "English")
+        self.tasks = {
+            provider: verba.AiTask(
+                self.text, "spelling", "English", provider, verba.DEFAULT_MODELS[provider],
+                "test-key", cache,
+            )
+            for provider in verba.PROVIDERS
+        }
+
+    def test_openai_responses_sdk_sends_separate_roles_and_disables_storage(self):
+        expected = "  Please write this.\n<<<<<VERBA_INPUT_END>>>>>\n"
+        received = []
+
+        def respond(request):
+            received.append(json.loads(request.content))
+            self.assertEqual(request.url.path, "/v1/responses")
+            self.assertEqual(request.headers["Authorization"], "Bearer test-key")
+            return httpx2.Response(200, json={
+                "object": "response",
+                "status": "completed",
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": expected, "annotations": []}],
+                }],
+            })
+
+        client = openai.OpenAI(
+            api_key="test-key", http_client=httpx2.Client(transport=httpx2.MockTransport(respond)),
+        )
+        with patch("openai.OpenAI", return_value=client):
+            self.assertEqual(self.tasks["openai"]._run_openai(self.prompt), expected)
+        self.assertEqual(received[0]["input"], self.text)
+        self.assertEqual(received[0]["instructions"], self.prompt)
+        self.assertIs(received[0]["store"], False)
+
+    def test_anthropic_reads_only_complete_text_blocks(self):
+        task = self.tasks["anthropic"]
+        body = {"stop_reason": "end_turn", "content": [
+            {"type": "thinking", "thinking": "Internal"},
+            {"type": "text", "text": "Good "},
+            {"type": "text", "text": "morning."},
+        ]}
+        with patch.object(verba, "_request_json", return_value=body) as request:
+            self.assertEqual(task._run_anthropic(self.prompt), "Good morning.")
+            url, headers, payload = request.call_args.args
+            self.assertTrue(url.endswith("/v1/messages"))
+            self.assertEqual(headers["anthropic-version"], "2026-10-21")
+            self.assertEqual(payload["messages"], [{"role": "user", "content": self.text}])
+            self.assertEqual(payload["system"], self.prompt)
+            body["stop_reason"] = "max_tokens"
+            with self.assertRaisesRegex(verba.ProviderAPIError, "incomplete"):
+                task._run_anthropic(self.prompt)
+
+    def test_gemini_filters_thoughts_and_rejects_truncation_or_blocking(self):
+        task = self.tasks["gemini"]
+        candidate = {"finishReason": "STOP", "content": {"parts": [
+            {"thought": True, "text": "Internal"},
+            {"text": "Good morning."},
+        ]}}
+        with patch.object(verba, "_request_json", return_value={"candidates": [candidate]}) as request:
+            self.assertEqual(task._run_gemini(self.prompt), "Good morning.")
+            self.assertEqual(request.call_count, 1)
+            url, headers, payload = request.call_args.args
+            self.assertTrue(url.endswith(":generateContent"))
+            self.assertEqual(headers["x-goog-api-key"], "test-key")
+            self.assertEqual(payload["systemInstruction"]["parts"][0]["text"], self.prompt)
+            self.assertEqual(payload["contents"][0]["parts"][0]["text"], self.text)
+            for finish, error in (("MAX_TOKENS", "incomplete"), ("SAFETY", "blocked")):
+                candidate["finishReason"] = finish
+                with self.assertRaisesRegex(verba.ProviderAPIError, error):
+                    task._run_gemini(self.prompt)
+
+    def test_model_limit_is_learned_and_a_later_request_is_rejected_before_generation(self):
+        task = self.tasks["gemini"]
+        with patch.object(verba, "_request_json", side_effect=[
+            {"inputTokenLimit": 10},
+            {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "Hello"}]}}]},
+            {"totalTokens": 11},
+        ]) as request:
+            completed = QSignalSpy(task.signals.finished)
+            failures = QSignalSpy(task.signals.error)
+            task.run()
+            self.assertEqual(completed[0], ["Hello"])
+            self.assertEqual(task.input_limits[task.scope], 10)
+            task.run()
+            self.assertEqual(failures[0], ["input_limit"])
+            self.assertEqual(request.call_count, 3)
+            url, _, payload = request.call_args.args
+            self.assertTrue(url.endswith(":countTokens"))
+            self.assertEqual(payload["generateContentRequest"]["contents"][0]["parts"][0]["text"], self.text)
+
+        other_key = verba.AiTask(
+            self.text, "spelling", "English", "gemini", task.model, "different-key",
+            task.input_limits,
+        )
+        self.assertNotIn(other_key.scope, task.input_limits)
+        other_model = verba.AiTask(
+            self.text, "spelling", "English", "gemini", "other-model", "test-key",
+            task.input_limits,
+        )
+        self.assertNotIn(other_model.scope, task.input_limits)
+
+    def test_openai_can_learn_a_custom_model_limit_from_provider_error(self):
+        error = {
+            "code": "context_length_exceeded",
+            "message": "This model's maximum context length is 8,192 tokens.",
+        }
+        self.assertEqual(verba._reported_input_limit(error), 8192 - verba.MAX_OUTPUT_TOKENS)
+        self.assertEqual(verba._classify_http_error(400, error), "input_limit")
+
+    def test_model_catalog_paginates_and_omits_non_text_models(self):
+        with patch.object(verba, "_request_json", side_effect=[
+            {"models": [{"name": "models/gemini-3.8-flash-tts", "supportedGenerationMethods": ["generateContent"]}],
+             "nextPageToken": "more"},
+            {"models": [{"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]}]},
+        ]) as request:
+            self.assertEqual(verba.fetch_provider_models("gemini", "test-key"), ["gemini-3.8-flash"])
+            self.assertIn("pageToken=more", request.call_args.args[0])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_old_configs_migrate_without_replacing_custom_models(self):
+        self.assertEqual(verba.normalize_config({"model": "my-model"})["models"]["openai"], "my-model")
+        config = verba.normalize_config({
+            "provider": "gemini", "model": "gemini-3.5-flash",
+            "models": {"gemini": "models/gemini-3.5-flash", "openai": "custom-model"},
+            "hotkey": None, "ui_language": [], "show_answer": "false",
+        })
+        self.assertEqual(config["models"]["gemini"], "gemini-3.5-flash-lite")
+        self.assertEqual(config["models"]["openai"], "custom-model")
+        self.assertEqual(config["hotkey"], verba.DEFAULT_HOTKEY)
+        self.assertFalse(config["show_answer"])
+
+    def test_failed_config_write_leaves_previous_settings_intact(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Path(temp_dir, "config.json")
+            config.write_text('{"hotkey": "ctrl+alt+x"}', encoding="utf-8")
+            with patch.object(verba, "CONFIG_PATH", str(config)), patch.object(
+                verba.os, "replace", side_effect=OSError("test failure")
+            ):
+                self.assertFalse(verba.save_config({"hotkey": "ctrl+alt+a"}))
+                self.assertEqual(verba.load_config()["hotkey"], "ctrl+alt+x")
+                self.assertEqual(list(Path(temp_dir).iterdir()), [config])
+
+    def test_highlighting_handles_unicode_and_whitespace(self):
+        original = "🙂 Привіт  світ"
+        self.assertEqual(verba.changed_spans(original, "🙂 Привіт світ"), [(10, 14)])
+        self.assertEqual(verba._qt_length(original[:10]), 11)
+        self.assertEqual(verba.changed_spans(original, original), [])
+
+
+class WindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication([])
+
+    def test_cancelled_provider_edits_and_stale_catalog_results_stay_out_of_config(self):
+        config = verba.normalize_config(None)
+        hotkeys = Mock(current=verba.DEFAULT_HOTKEY)
+        window = verba.SettingsWindow(config, hotkeys)
+        self.addCleanup(window.close)
+        with patch.object(verba, "get_api_key", return_value=""), patch.object(
+            verba, "is_autostart_enabled", return_value=False
+        ):
+            window.prepare()
+            window.model_combo.setCurrentText("unsaved-openai")
+            window.provider_combo.setCurrentIndex(window.provider_combo.findData("gemini"))
+            self.assertEqual(config["models"]["openai"], verba.DEFAULT_MODELS["openai"])
+            window._model_requests["gemini"] = 2
+            window._on_models_loaded(1, "gemini", ["stale-model"])
+            self.assertNotIn("gemini", window._model_results)
+            window._on_models_loaded(2, "gemini", ["available-model"])
+            self.assertEqual(window._model_results["gemini"], ["available-model"])
+            window.prepare()
+            self.assertEqual(window.model_combo.currentText(), verba.DEFAULT_MODELS["openai"])
+
+    def test_control_enter_in_editor_submits_once_and_keeps_source_formatting(self):
+        config = verba.normalize_config({"show_answer": True})
+        window = verba.AIInputWindow(config)
+        self.addCleanup(window.close)
+        source = "  Exampel\n"
+        expected = "  Example\n"
+        window.show()
+        window.activateWindow()
+        window.text_edit.setFocus()
+        QApplication.processEvents()
+        window.answer_check.setChecked(True)
+        window.text_edit.setPlainText(source)
+        answers = QSignalSpy(window.answer_ready)
+        with patch.object(verba, "get_api_key", return_value="test-key"), patch.object(
+            verba.AiTask, "_run_openai", return_value=expected
+        ) as send:
+            QTest.keyClick(window.text_edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+            if not answers:
+                self.assertTrue(answers.wait(3000))
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(window._submitted_raw, source)
+        self.assertEqual(window.text_edit.toPlainText(), source)
+        self.assertEqual(answers[0], ["spelling", expected])
+        self.assertEqual(self.app.clipboard().text(), expected)
+        self.assertTrue(window.text_edit.extraSelections())
+
+
+if __name__ == "__main__":
+    unittest.main()
