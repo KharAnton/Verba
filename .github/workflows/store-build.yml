@@ -1,0 +1,92 @@
+name: Microsoft Store package (preview)
+
+on:
+  push:
+    branches: [feature/microsoft-store]
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: Exact Partner Center Package/Identity/Name
+        required: true
+      publisher:
+        description: Exact Partner Center Package/Identity/Publisher
+        required: true
+      publisher_display_name:
+        description: Exact Partner Center Publisher display name
+        required: true
+      display_name:
+        description: Reserved app name
+        default: Verba
+        required: true
+      source_url:
+        description: Public URL for complete matching corresponding source (not just Verba source)
+        required: true
+      license_reviewed:
+        description: Dependency licenses, source availability and distribution terms approved
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  preview-msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.15.2"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+      - name: Run regression tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+      - name: Build unsigned MSIX
+        env:
+          IDENTITY_NAME: ${{ inputs.identity_name || 'Verba.LocalPreview' }}
+          PUBLISHER: ${{ inputs.publisher || 'CN=Verba Local Preview' }}
+          PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || 'Verba Local Preview' }}
+          DISPLAY_NAME: ${{ inputs.display_name || 'Verba' }}
+          SOURCE_URL: ${{ inputs.source_url }}
+          LICENSE_REVIEWED: ${{ inputs.license_reviewed }}
+        run: |
+          $params = @{ IdentityName = $env:IDENTITY_NAME; Publisher = $env:PUBLISHER; PublisherDisplayName = $env:PUBLISHER_DISPLAY_NAME; DisplayName = $env:DISPLAY_NAME }
+          if ($env:LICENSE_REVIEWED -eq "true") { $params.SourceUrl = $env:SOURCE_URL } else { $params.Preview = $true }
+          ./scripts/build_store.ps1 @params
+      - name: Smoke-test frozen Store build
+        run: |
+          $exe = (Resolve-Path 'dist-store\frozen\Verba\Verba.exe').Path
+          $process = Start-Process $exe -PassThru
+          try {
+            if ($process.WaitForExit(8000)) {
+              throw "Store build exited during startup: $($process.ExitCode)"
+            }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+      - name: Upload source review materials (no binaries)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Verba-source-review
+          path: |
+            dist-store/*-project-source.zip
+            dist-store/dependencies.txt
+            dist-store/package/ThirdPartyNotices/
+          if-no-files-found: error
+      # Do not publish even a preview binary publicly before dependency license review.
+      - name: Upload Store submission candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.license_reviewed == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Verba-store-msix-candidate
+          path: dist-store/*.msix
+          if-no-files-found: error

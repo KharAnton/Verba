@@ -324,5 +324,65 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(window.text_edit.extraSelections())
 
 
+
+    def test_store_declined_consent_never_dispatches_text(self):
+        with patch.object(verba, "STORE_BUILD", True):
+            window = verba.AIInputWindow(verba.normalize_config(None))
+            self.addCleanup(window.close)
+            window.text_edit.setPlainText("Example text")
+            with patch.object(verba, "get_api_key", return_value="test-key"), patch.object(
+                verba, "confirm_provider_request", return_value=False
+            ) as consent, patch.object(verba, "AiTask") as task:
+                window.submit_text()
+                consent.assert_called_once()
+                task.assert_not_called()
+                self.assertFalse(window._busy)
+
+    def test_store_never_loads_model_catalog_without_explicit_action(self):
+        with patch.object(verba, "STORE_BUILD", True):
+            window = verba.SettingsWindow(verba.normalize_config(None), Mock(current=verba.DEFAULT_HOTKEY))
+            self.addCleanup(window.close)
+            with patch.object(verba, "get_api_key", return_value="test-key"), patch.object(
+                verba, "ModelListTask"
+            ) as task:
+                window.prepare()
+                window._request_models()
+                task.assert_not_called()
+                self.assertTrue(window.autostart_check.isHidden())
+
+    def test_store_updates_are_disabled(self):
+        with patch.object(verba, "STORE_BUILD", True):
+            window = verba.AboutWindow(Mock(return_value=True))
+            self.addCleanup(window.close)
+            with patch.object(verba, "UpdateCheckTask") as check, patch.object(
+                verba, "launch_update_installer"
+            ) as launch:
+                window._check_updates()
+                window._apply_update()
+                check.assert_not_called()
+                launch.assert_not_called()
+            self.assertTrue(window.check_btn.isHidden())
+            self.assertFalse(verba.autostart_supported())
+
+    def test_store_start_does_not_read_clipboard(self):
+        self.app.clipboard().setText("Clipboard sentinel")
+        with patch.object(verba, "STORE_BUILD", True):
+            window = verba.AIInputWindow(verba.normalize_config(None))
+            self.addCleanup(window.close)
+            window.prepare()
+            self.assertEqual(window._source_text(), "")
+            window.prepare(read_clipboard=True)
+            self.assertEqual(window._source_text(), "Clipboard sentinel")
+
+
+class StoreHotkeyTests(unittest.TestCase):
+    def test_windows_shortcut_parsing(self):
+        self.assertEqual(verba.parse_store_hotkey("ctrl+alt+a"), (0x4003, 0x41))
+        self.assertEqual(verba.parse_store_hotkey("shift+F10"), (0x4004, 0x79))
+        for bad in ("a", "ctrl+ctrl+a", "ctrl+alt+bad", ""):
+            with self.assertRaises(ValueError):
+                verba.parse_store_hotkey(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,3 +10,6 @@ __pycache__/
 *.spec
 /installer/
 /marketing/
+/dist-store/
+/.venv-store/
+/source-review/

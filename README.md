@@ -154,6 +154,15 @@ Requires Python 3.11+ on Windows.
 - `build_installer.bat` builds the app and packages `installer\VerbaSetup.exe`. It needs
   [Inno Setup](https://jrsoftware.org/isdl.php).
 
+## Microsoft Store edition
+
+The Microsoft Store edition is built separately as an MSIX with Store-managed updates,
+explicit AI-data consent, and native Windows shortcut registration. It still requires your
+own provider API key. See [the Store release guide](docs/MICROSOFT_STORE.md) for build and
+certification instructions. Store distribution is not yet available.
+
 ## License
 
-Verba is released under the [MIT License](LICENSE).
+The original Verba source is released under the [MIT License](LICENSE).
+The combined Microsoft Store distribution with GPL PyQt6 is conveyed under
+[GPLv3](COPYING); see [Store distribution license](LICENSE-STORE.md).
