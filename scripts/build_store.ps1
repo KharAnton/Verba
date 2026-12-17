@@ -36,10 +36,15 @@ New-Item -ItemType Directory -Path $out | Out-Null
 $dist = Join-Path $out 'frozen'
 $work = Join-Path $out 'build'
 $stage = Join-Path $out 'package'
+$root = (Get-Location).Path
+$icon = Join-Path $root 'verba.ico'
+$logo = Join-Path $root 'verba.png'
+$hook = Join-Path $root 'scripts\store_runtime_hook.py'
+$entry = Join-Path $root 'verba.pyw'
 python -m PyInstaller --noconfirm --clean --onedir --windowed --noupx --name Verba `
     --distpath $dist --workpath $work --specpath $out `
-    --icon verba.ico --add-data 'verba.png;.' --collect-all keyring `
-    --exclude-module keyboard --runtime-hook scripts/store_runtime_hook.py verba.pyw
+    --icon $icon --add-data "${logo};." --collect-all keyring `
+    --exclude-module keyboard --runtime-hook $hook $entry
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 
 $previewArgs = @()

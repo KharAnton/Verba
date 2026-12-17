@@ -109,7 +109,7 @@ Windows SDK (including MakeAppx.exe), and Git. From a committed checkout:
 ```powershell
 python -m venv .venv-store
 .\.venv-store\Scripts\Activate.ps1
-python -m pip install -r requirements-build.txt
+python -m pip install -r requirements-build.txt -c requirements-store-lock.txt
 python -m pip check
 $env:QT_QPA_PLATFORM = 'offscreen'
 python -m unittest discover -s tests -v
