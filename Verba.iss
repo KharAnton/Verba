@@ -1,5 +1,5 @@
 #define MyAppName "Verba"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "Anton Kharchenko"
 #define MyAppURL "https://github.com/KharAnton/Verba"
 #define MyAppExeName "Verba.exe"

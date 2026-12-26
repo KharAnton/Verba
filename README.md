@@ -5,7 +5,7 @@
 <h1 align="center">Verba</h1>
 
 <p align="center">
-  Correct, improve, or translate selected text in any Windows app with one shortcut.
+  Correct text, translate, or turn a task into an AI prompt in any Windows app with one shortcut.
 </p>
 
 <p align="center">
@@ -54,6 +54,7 @@ API keys locally in Windows Credential Manager.
 
 - Correct spelling, grammar, punctuation, and wording while preserving the original meaning.
 - Translate text into 14 languages.
+- Turn a task into a concise English prompt that asks the next AI to respond in your language.
 - Use a global hotkey from any Windows app.
 - Choose English or Ukrainian for the interface.
 - Choose OpenAI, Anthropic, or Gemini.
@@ -110,7 +111,7 @@ See the full installation guide in [docs/INSTALL.md](docs/INSTALL.md).
 
 1. Select text in any app and copy it with `Ctrl + C`.
 2. Press `Ctrl + Alt + A`.
-3. Choose `Correct Text` or `Translate`.
+3. Choose `Correct Text`, `Translate`, or the optional `Prompt` tab.
 4. For translation, choose the target language.
 5. Press `Ctrl + Enter`.
 6. Paste the result with `Ctrl + V`.
@@ -124,6 +125,33 @@ interface language, whether the answer window opens by default, and whether Verb
 Windows in `Settings`. The model list is loaded from your provider for your API key, so new
 models appear there automatically. Open the `?`
 (About) window to read a short description of the app and check for updates.
+
+### Create a prompt
+
+Turn on **Show the Prompt tab** in **Settings** and click **Save**. You can also select
+**Prompt** as the default action. The tab starts hidden so existing shortcuts and defaults
+keep working as before.
+
+On **Prompt**, describe your task in your own language and press `Ctrl + Enter`.
+Verba copies a short English prompt to the clipboard. The last line names the language
+of your request, independently of the interface and translation settings. A task written
+in Ukrainian ends with `Provide your answer and conclusions in Ukrainian.`
+
+<p>
+  <img src="media/screenshots/prompt-window.png" width="49%" alt="Prompt tab with a task written in Ukrainian">
+  <img src="media/screenshots/prompt-result.png" width="49%" alt="Example English prompt asking for a reply in Ukrainian">
+</p>
+
+Four optional instructions are available on the tab. Verba remembers each choice locally.
+
+| Option | What the receiving agent is asked to do |
+| --- | --- |
+| Agent can see the code | Inspect the relevant project files first. |
+| Use plugins | Use available plugins when helpful. |
+| Verify the result | Check the work and briefly report what was verified. |
+| Keep the reply short | Give a concise answer. |
+
+Verba does not open your project, run plugins, or send the result to another agent.
 
 ## Documentation
 

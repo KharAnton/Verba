@@ -15,7 +15,7 @@ sensitive information unless you are comfortable sending that text to the select
 ## Logs
 
 Verba may write local warning logs for troubleshooting. Logs should not contain your provider API
-keys or the text you submit for correction or translation.
+keys or the text you submit.
 
 ## Reporting security issues
 

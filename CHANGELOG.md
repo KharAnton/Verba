@@ -2,6 +2,16 @@
 
 All notable changes to Verba will be documented in this file.
 
+## v3.0.0 - 2026-12-26
+
+- Enable the optional Prompt tab in Settings and choose it as the default action.
+- Create concise English prompts from tasks written in your own language. Each prompt
+  asks the receiving agent to give its answer and conclusions in the original language.
+- Add instructions about code access, plugin use, verification, and reply length
+  directly on the Prompt tab. Verba remembers these choices locally.
+- Review the generated prompt in a larger answer window alongside the original task.
+- Clear correction highlights when switching actions.
+
 ## v1.1.1 - 2026-12-04
 
 - About downloads the Windows update directly and verifies its SHA-256 checksum.

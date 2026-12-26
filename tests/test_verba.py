@@ -152,6 +152,20 @@ class ProviderTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_prompt_is_opt_in_and_cannot_be_a_hidden_default(self):
+        for value in (False, None, "true", 1, []):
+            with self.subTest(value=value):
+                config = verba.normalize_config({
+                    "show_prompt": value, "default_mode": "prompt",
+                    **dict.fromkeys(verba.PROMPT_OPTIONS, value),
+                })
+                self.assertEqual(config["default_mode"], "spelling")
+                for key in ("show_prompt", *verba.PROMPT_OPTIONS):
+                    self.assertIs(config[key], False)
+        config = verba.normalize_config({"default_mode": "translation"})
+        self.assertFalse(config["show_prompt"])
+        self.assertEqual(config["default_mode"], "translation")
+
     def test_old_configs_migrate_without_replacing_custom_models(self):
         self.assertEqual(verba.normalize_config({"model": "my-model"})["models"]["openai"], "my-model")
         config = verba.normalize_config({
@@ -255,6 +269,165 @@ class WindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication([])
 
+    def test_prompt_settings_only_take_effect_on_save_and_keep_editor_text(self):
+        config = verba.normalize_config({"default_language": "Polish"})
+        editor = verba.AIInputWindow(config)
+        settings = verba.SettingsWindow(config, Mock(current=verba.DEFAULT_HOTKEY))
+        self.addCleanup(editor.close)
+        self.addCleanup(settings.close)
+        settings.saved.connect(editor.retranslate)
+        editor.text_edit.setPlainText("Keep this draft.")
+        editor.set_mode("prompt")
+        self.assertEqual(editor.current_mode, "spelling")
+        self.assertTrue(editor.mode_buttons["prompt"].isHidden())
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(verba, "CONFIG_PATH", str(Path(root, "config.json"))),
+            patch.object(verba, "get_api_key", return_value=""),
+            patch.object(verba, "autostart_supported", return_value=False),
+        ):
+            settings.prepare()
+            self.assertTrue(settings.mode_buttons["prompt"].isHidden())
+            settings.show_prompt_check.click()
+            settings.mode_buttons["prompt"].click()
+            settings.cancel_btn.click()
+            settings.prepare()
+            self.assertFalse(settings.show_prompt_check.isChecked())
+            self.assertTrue(settings.mode_buttons["spelling"].isChecked())
+            settings.show_prompt_check.click()
+            settings.mode_buttons["prompt"].click()
+            with patch.object(verba, "save_config", return_value=False):
+                settings.save_btn.click()
+            self.assertTrue(editor.mode_buttons["prompt"].isHidden())
+            settings.save_btn.click()
+            self.assertFalse(editor.mode_buttons["prompt"].isHidden())
+            self.assertEqual(verba.load_config()["default_mode"], "prompt")
+            editor.mode_buttons["prompt"].click()
+            self.assertFalse(editor.prompt_panel.isHidden())
+            self.assertTrue(editor.lang_row.isHidden())
+
+            settings.prepare()
+            settings.show_prompt_check.click()
+            self.assertTrue(settings.mode_buttons["spelling"].isChecked())
+            settings.save_btn.click()
+            self.assertEqual(verba.load_config()["default_mode"], "spelling")
+            self.assertTrue(editor.mode_buttons["prompt"].isHidden())
+            self.assertTrue(editor.prompt_panel.isHidden())
+            self.assertEqual(editor.current_mode, "spelling")
+            self.assertEqual(editor._source_text(), "Keep this draft.")
+            self.assertEqual(config["default_language"], "Polish")
+
+    def test_prompt_options_persist_without_saving_submitted_text(self):
+        config = verba.normalize_config({"show_prompt": True})
+        editor = verba.AIInputWindow(config)
+        self.addCleanup(editor.close)
+        editor.mode_buttons["prompt"].click()
+        editor.text_edit.setPlainText("Private draft")
+        with tempfile.TemporaryDirectory() as root, patch.object(
+            verba, "CONFIG_PATH", str(Path(root, "config.json"))
+        ):
+            for check in editor.prompt_checks.values():
+                check.click()
+            self.assertNotIn("Private draft", Path(verba.CONFIG_PATH).read_text(encoding="utf-8"))
+            saved = verba.load_config()
+            for key in verba.PROMPT_OPTIONS:
+                self.assertTrue(saved[key])
+            notice = QSignalSpy(editor.notify_requested)
+            with patch.object(verba, "save_config", return_value=False):
+                editor.prompt_checks["prompt_code_access"].click()
+            self.assertTrue(editor.prompt_checks["prompt_code_access"].isChecked())
+            self.assertEqual(config, saved)
+            self.assertEqual(notice[0][1], verba.t("err_save"))
+
+    def test_prompt_tab_and_quick_options_stay_aligned_in_both_languages(self):
+        self.addCleanup(verba.set_language, verba._LANG)
+        editor = verba.AIInputWindow(verba.normalize_config({"show_prompt": True}))
+        self.addCleanup(editor.close)
+        editor.show()
+        editor.mode_buttons["prompt"].click()
+        editor.prompt_checks["prompt_verify"].setChecked(True)
+        for language, label in (("uk", "Промт"), ("en", "Prompt")):
+            with self.subTest(language=language):
+                verba.set_language(language)
+                editor.retranslate()
+                QApplication.processEvents()
+                self.assertEqual(editor.mode_buttons["prompt"].text(), label)
+                widths = [button.width() for button in editor.mode_buttons.values()]
+                self.assertLessEqual(max(widths) - min(widths), 1)
+                code, plugins, verify, brief = editor.prompt_checks.values()
+                self.assertEqual(code.x(), verify.x())
+                self.assertEqual(plugins.x(), brief.x())
+                self.assertEqual(code.y(), plugins.y())
+                self.assertEqual(verify.y(), brief.y())
+                for key, check in editor.prompt_checks.items():
+                    self.assertEqual(check.text(), verba.TR[language][key])
+                    self.assertGreaterEqual(check.width(), check.sizeHint().width())
+
+    def test_prompt_shortcut_copies_only_the_final_prompt_and_shows_it_without_highlights(self):
+        editor = verba.AIInputWindow(verba.normalize_config({
+            "show_prompt": True, "default_mode": "prompt", "prompt_code_access": True,
+            "show_answer": True, "default_language": "French",
+        }))
+        answer = verba.AnswerWindow()
+        self.addCleanup(editor.close)
+        self.addCleanup(answer.close)
+        editor.answer_ready.connect(answer.show_result)
+        answers = QSignalSpy(editor.answer_ready)
+        source = "Перевір sort_items()."
+        self.app.clipboard().setText(source)
+        editor.prepare()
+        editor.show()
+        editor.activateWindow()
+        editor.text_edit.setFocus()
+        QApplication.processEvents()
+        self.assertEqual(editor.current_mode, "prompt")
+        self.assertEqual(editor.submit_btn.text(), verba.t("btn_prompt"))
+        with (
+            patch.object(verba, "get_api_key", return_value="test-key"),
+            patch.object(verba.AiTask, "_count_input_tokens", return_value=25),
+            patch.object(verba.AiTask, "_run_openai", return_value="Language: Ukrainian\nReview sort_items().") as send,
+        ):
+            QTest.keyClick(editor.text_edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+            if not answers:
+                self.assertTrue(answers.wait(3000))
+        send.assert_called_once_with(verba.build_system_prompt("prompt", "French"))
+        prompt = self.app.clipboard().text()
+        self.assertTrue(prompt.startswith("Review sort_items().\n"))
+        self.assertIn("codebase", prompt)
+        self.assertNotIn("plugins", prompt)
+        self.assertTrue(prompt.endswith("Provide your answer and conclusions in Ukrainian."))
+        self.assertEqual(answers[0], ["prompt", prompt])
+        self.assertEqual(answer.title_label.text(), verba.t("answer_title_prompt"))
+        self.assertEqual(answer.text_view.toPlainText(), prompt)
+        self.assertEqual(answer.size(), editor.size())
+        self.assertEqual(editor._source_text(), source)
+        self.assertFalse(editor.text_edit.extraSelections())
+        answer.show_result("translation", "Result")
+        self.assertEqual(answer.title_label.text(), verba.t("answer_title_translation"))
+        self.assertLess(answer.height(), editor.height())
+
+    def test_disabling_prompt_during_a_request_does_not_offer_to_retry_in_another_mode(self):
+        config = verba.normalize_config({"show_prompt": True, "default_mode": "translation"})
+        editor = verba.AIInputWindow(config)
+        self.addCleanup(editor.close)
+        editor.mode_buttons["prompt"].click()
+        editor.text_edit.setPlainText("Review the code")
+        self.app.clipboard().setText("Previous clipboard")
+        with patch.object(verba, "get_api_key", return_value="test-key"), patch.object(
+            verba, "QThreadPool"
+        ) as pool:
+            editor.submit_text()
+            task = pool.globalInstance.return_value.start.call_args.args[0]
+            self.assertFalse(editor.mode_buttons["translation"].isEnabled())
+            self.assertFalse(editor.prompt_checks["prompt_code_access"].isEnabled())
+            config["show_prompt"] = False
+            editor.retranslate()
+            task.signals.error.emit("prompt_format")
+        self.assertEqual(editor.current_mode, "translation")
+        self.assertFalse(editor.lang_row.isHidden())
+        self.assertEqual(editor.submit_btn.text(), verba.t("btn_translate"))
+        self.assertEqual(self.app.clipboard().text(), "Previous clipboard")
+
     def test_installed_update_waits_for_current_request_before_restarting(self):
         can_restart = Mock(return_value=False)
         directory = Path("example installation")
@@ -296,7 +469,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(window.model_combo.currentText(), verba.DEFAULT_MODELS["openai"])
 
     def test_control_enter_in_editor_submits_once_and_keeps_source_formatting(self):
-        config = verba.normalize_config({"show_answer": True})
+        config = verba.normalize_config({"show_answer": True, "show_prompt": True})
         window = verba.AIInputWindow(config)
         self.addCleanup(window.close)
         source = "  Exampel\u00a0text\n"
@@ -322,6 +495,8 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(answers[0], ["spelling", expected])
         self.assertEqual(self.app.clipboard().text(), expected)
         self.assertTrue(window.text_edit.extraSelections())
+        window.mode_buttons["prompt"].click()
+        self.assertFalse(window.text_edit.extraSelections())
 
 
 if __name__ == "__main__":
