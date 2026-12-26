@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import httpx2
 import openai
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtTest import QSignalSpy, QTest
 from PyQt6.QtWidgets import QApplication
@@ -305,6 +305,9 @@ class WindowTests(unittest.TestCase):
             settings.mode_buttons["prompt"].click()
             with patch.object(verba, "save_config", return_value=False):
                 settings.save_btn.click()
+            settings._model_requests["openai"] = 1
+            settings._on_models_error(1, "openai", "auth")
+            self.assertEqual(settings.status_label.text(), verba.t("err_save"))
             self.assertTrue(editor.mode_buttons["prompt"].isHidden())
             settings.save_btn.click()
             self.assertFalse(editor.mode_buttons["prompt"].isHidden())
@@ -323,6 +326,68 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(editor.current_mode, "spelling")
             self.assertEqual(editor._source_text(), "Keep this draft.")
             self.assertEqual(config["default_language"], "Polish")
+
+    def test_settings_columns_rows_and_actions_stay_aligned(self):
+        self.addCleanup(verba.set_language, verba._LANG)
+        for language in ("uk", "en"):
+            verba.set_language(language)
+            settings = verba.SettingsWindow(verba.normalize_config(None), Mock(current=verba.DEFAULT_HOTKEY))
+            self.addCleanup(settings.close)
+            with patch.object(verba, "get_api_key", return_value=""), patch.object(
+                verba, "is_autostart_enabled", return_value=False
+            ):
+                settings.prepare()
+            settings.show()
+            left = (settings.provider_combo, settings.key_edit, settings.model_combo, settings.ui_lang_combo)
+            checks = (settings.show_prompt_check, settings.show_answer_check, settings.autostart_check)
+            for enabled in (False, True):
+                with self.subTest(language=language, prompt=enabled):
+                    settings.show_prompt_check.setChecked(enabled)
+                    QApplication.processEvents()
+                    widths = [b.width() for b in settings.mode_buttons.values() if b.isVisible()]
+                    self.assertEqual(len(widths), 3 if enabled else 2)
+                    self.assertLessEqual(max(widths) - min(widths), 1)
+                    self.assertEqual(settings.cancel_btn.size(), settings.save_btn.size())
+                    self.assertEqual(settings.cancel_btn.y(), settings.save_btn.y())
+                    right_margin = settings.container.width() - settings.save_btn.geometry().right() - 1
+                    self.assertEqual(settings.cancel_btn.x(), right_margin)
+                    for field in left:
+                        self.assertEqual(field.x(), settings.cancel_btn.x())
+                        self.assertEqual(field.width(), settings.cancel_btn.width())
+                    for field in (settings.mode_segment, settings.lang_combo, *checks):
+                        self.assertEqual(field.x(), settings.save_btn.x())
+                        self.assertEqual(field.width(), settings.save_btn.width())
+                    pitch = left[1].y() - left[0].y()
+                    self.assertEqual([w.y() - left[0].y() for w in left], [0, pitch, 2 * pitch, 3 * pitch])
+                    right = (settings.mode_segment, settings.lang_combo, settings.hotkey_edit)
+                    for a, b in zip(left[:3], right, strict=True):
+                        self.assertEqual((a.y(), a.height()), (b.y(), b.height()))
+                    self.assertEqual(settings.record_btn.geometry().right(), settings.save_btn.geometry().right())
+                    self.assertEqual(checks[-1].geometry().bottom(), left[-1].geometry().bottom())
+                    self.assertEqual(checks[1].y() - checks[0].y(), checks[2].y() - checks[1].y())
+
+            before = [field.geometry() for field in left]
+            settings._model_requests["openai"] = 1
+            settings._on_models_error(1, "openai", "auth")
+            QApplication.processEvents()
+            self.assertEqual(settings.status_label.text(), verba.t("err_auth"))
+            self.assertGreaterEqual(settings.status_label.width(), settings.status_label.sizeHint().width())
+            self.assertEqual(before, [field.geometry() for field in left])
+            settings.close()
+
+    def test_prompt_answer_uses_the_free_side_of_the_editor(self):
+        answer = verba.AnswerWindow()
+        self.addCleanup(answer.close)
+        editor = Mock()
+        editor.screen.return_value.availableGeometry.return_value = QRect(0, 0, 1440, 900)
+        editor.width.return_value, editor.height.return_value = verba.EDITOR_SIZE
+        editor.y.return_value = 120
+        for x, expected_x in ((20, 560), (880, 340)):
+            editor.x.return_value = x
+            editor.geometry.return_value = QRect(x, 120, *verba.EDITOR_SIZE)
+            answer.show_result("prompt", "Example", editor)
+            self.assertEqual((answer.x(), answer.y()), (expected_x, 120))
+            self.assertEqual(answer.width(), editor.width())
 
     def test_prompt_options_persist_without_saving_submitted_text(self):
         config = verba.normalize_config({"show_prompt": True})

@@ -342,7 +342,7 @@ TR = {
         "settings_title": "Налаштування",
         "lbl_provider": "Провайдер",
         "lbl_api_key": "API-ключ",
-        "api_key_hint": "Зберігається у Windows Credential Manager",
+        "api_key_hint": "API-ключі зберігаються у Windows Credential Manager",
         "tip_show_key": "Показати ключ",
         "tip_hide_key": "Сховати ключ",
         "lbl_model": "Модель",
@@ -444,7 +444,7 @@ TR = {
         "settings_title": "Settings",
         "lbl_provider": "Provider",
         "lbl_api_key": "API key",
-        "api_key_hint": "Stored in Windows Credential Manager",
+        "api_key_hint": "API keys are stored in Windows Credential Manager",
         "tip_show_key": "Show key",
         "tip_hide_key": "Hide key",
         "lbl_model": "Model",
@@ -2581,7 +2581,7 @@ class AnswerWindow(GlassWindow):
         width, height = EDITOR_SIZE if is_prompt else self.COMPACT_SIZE
         if is_prompt and anchor is not None and anchor.isVisible():
             screen = (anchor.screen() or QApplication.primaryScreen()).availableGeometry()
-            space = anchor.x() - screen.left()
+            space = max(anchor.x() - screen.left(), screen.right() - anchor.geometry().right())
             width = max(self.COMPACT_SIZE[0], min(width, space))
         self._set_window_size(width, height)
         margin = 24 if is_prompt else 20
@@ -2609,10 +2609,12 @@ class AnswerWindow(GlassWindow):
         x = anchor.x() - self.width()
         y = anchor.y() + anchor.height() - self.height()
         if x < screen.left():
-            x = anchor.x() + anchor.width() - self.width()
-            y = anchor.y() - self.height()
-        x = max(screen.left(), min(x, screen.right() - self.width()))
-        y = max(screen.top(), min(y, screen.bottom() - self.height()))
+            x = anchor.x() + anchor.width()
+            if x + self.width() > screen.right() + 1:
+                x -= self.width()
+                y = anchor.y() - self.height()
+        x = max(screen.left(), min(x, screen.right() + 1 - self.width()))
+        y = max(screen.top(), min(y, screen.bottom() + 1 - self.height()))
         self.move(x, y)
 
     def _copy_again(self):
@@ -2747,7 +2749,7 @@ class SettingsWindow(GlassWindow):
     saved = pyqtSignal()
 
     def __init__(self, config, hotkey_manager):
-        super().__init__(720, 480)
+        super().__init__(720, 490)
         self.config = config
         self.hotkey_manager = hotkey_manager
         self.provider_keys = {}
@@ -2766,14 +2768,15 @@ class SettingsWindow(GlassWindow):
         self.center_on_screen()
 
         layout = QVBoxLayout(self.container)
-        layout.setContentsMargins(24, 20, 24, 22)
-        layout.setSpacing(16)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
 
         title = make_label(
             t("settings_title"),
             f"background: transparent; color: {C_TEXT_STRONG}; font-size: 18px; font-weight: bold;",
         )
         title.setFixedHeight(24)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
         grid = QGridLayout()
@@ -2805,10 +2808,7 @@ class SettingsWindow(GlassWindow):
         self.show_key_action.toggled.connect(self._toggle_key_echo)
         self.key_edit.addAction(self.show_key_action, QLineEdit.ActionPosition.TrailingPosition)
         self.key_edit.textEdited.connect(self._on_key_edited)
-        self.key_hint = QLabel(t("api_key_hint"))
-        self.key_hint.setWordWrap(True)
-        self.key_hint.setStyleSheet(HINT_STYLE)
-        grid.addLayout(self._field(t("lbl_api_key"), self.key_edit, self.key_hint), 1, 0, top)
+        grid.addLayout(self._field(t("lbl_api_key"), self.key_edit), 1, 0, top)
 
         self.model_combo = setup_combo(VerbaComboBox(), max_visible=6)
         self.model_combo.setEditable(True)
@@ -2863,7 +2863,7 @@ class SettingsWindow(GlassWindow):
 
         checks = QVBoxLayout()
         checks.setContentsMargins(0, 0, 0, 0)
-        checks.setSpacing(6)
+        checks.setSpacing(4)
         self.show_prompt_check = QCheckBox(t("chk_show_prompt"))
         self.show_prompt_check.toggled.connect(self._set_prompt_visible)
         self.show_answer_check = QCheckBox(t("chk_show_answer_default"))
@@ -2876,42 +2876,36 @@ class SettingsWindow(GlassWindow):
         self.autostart_check.setEnabled(autostart_supported())
         grid.addLayout(checks, 3, 1, top)
 
-        grid.setRowStretch(4, 1)
-        layout.addLayout(grid, 1)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
-        self.save_error = make_label(
-            "", f"background: transparent; color: {C_SUPPORT}; font-size: 12px;"
-        )
-        self.save_error.setWordWrap(True)
-        btn_row.addWidget(self.save_error, 1)
+        self.status_label = QLabel()
+        self._set_status()
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_label.setFixedHeight(18)
+        grid.addWidget(self.status_label, 4, 0, 1, 2)
         self.cancel_btn = QPushButton(t("btn_cancel"))
         self.cancel_btn.setStyleSheet(secondary_btn_style(16, 14, 0, C_TITLE))
         self.cancel_btn.clicked.connect(self.hide)
         self.save_btn = QPushButton(t("btn_save"))
         self.save_btn.setStyleSheet(primary_btn_style(16, 14))
         self.save_btn.clicked.connect(self._save)
-        for btn in (self.cancel_btn, self.save_btn):
+        for column, btn in enumerate((self.cancel_btn, self.save_btn)):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFixedSize(150, 44)
-            btn_row.addWidget(btn)
-        layout.addLayout(btn_row)
+            btn.setFixedHeight(44)
+            grid.addWidget(btn, 5, column)
+        layout.addLayout(grid)
 
-    def _field(self, label_text, field, hint=None):
-        """Label 12px over the field, 6px apart (as in the design)."""
+    def _field(self, label_text, field):
+        """Match each label and field to the height of the three checkboxes."""
         col = QVBoxLayout()
-        col.setSpacing(6)
+        col.setSpacing(8)
         label = QLabel(label_text)
         label.setStyleSheet(LABEL_STYLE)
+        label.setFixedHeight(18)
         col.addWidget(label)
         if isinstance(field, QWidget):
             label.setBuddy(field)
             col.addWidget(field)
         else:
             col.addLayout(field)
-        if hint is not None:
-            col.addWidget(hint)
         return col
 
     def _set_prompt_visible(self, visible):
@@ -2933,7 +2927,6 @@ class SettingsWindow(GlassWindow):
         self._draft_models = dict(self.config["models"])
         self._model_results.clear()
         self._model_requests.clear()
-        self.save_error.clear()
         self._loading_provider = True
         provider = normalize_provider(self.config.get("provider"))
         idx = self.provider_combo.findData(provider)
@@ -2989,12 +2982,14 @@ class SettingsWindow(GlassWindow):
         self._active_provider = provider
         self.key_edit.setText(self.provider_keys.get(provider, ""))
         self.show_key_action.setChecked(False)
-        self._reset_key_hint()
+        self._set_status()
         self._fill_model_combo(provider, self._draft_models[provider])
 
-    def _reset_key_hint(self):
-        self.key_hint.setText(t("api_key_hint"))
-        self.key_hint.setStyleSheet(HINT_STYLE)
+    def _set_status(self, key="api_key_hint"):
+        self._status_key = key
+        self.status_label.setText(t(key))
+        error_style = f"QLabel {{ background: transparent; color: {C_SUPPORT}; font-size: 12px; }}"
+        self.status_label.setStyleSheet(HINT_STYLE if key == "api_key_hint" else error_style)
 
     def _on_provider_changed(self, _index=None):
         if self._loading_provider:
@@ -3013,7 +3008,7 @@ class SettingsWindow(GlassWindow):
         self.provider_keys[provider] = key
         self._model_requests.pop(provider, None)
         self._model_results.pop(provider, None)
-        self._reset_key_hint()
+        self._set_status()
         self._fill_model_combo(provider, self.model_combo.currentText().strip())
         self._model_timer.start()
 
@@ -3041,11 +3036,8 @@ class SettingsWindow(GlassWindow):
         if request_id != self._model_requests.get(provider):
             return
         self._model_requests.pop(provider)
-        if provider == self._active_provider and code == "auth":
-            self.key_hint.setText(t("err_auth"))
-            self.key_hint.setStyleSheet(
-                f"QLabel {{ background: transparent; color: {C_SUPPORT}; font-size: 11px; }}"
-            )
+        if provider == self._active_provider and code == "auth" and self._status_key == "api_key_hint":
+            self._set_status("err_auth")
 
     def _save(self):
         self._remember_provider_fields()
@@ -3067,7 +3059,7 @@ class SettingsWindow(GlassWindow):
             previous_hotkey = self.hotkey_manager.current
             if hotkey != previous_hotkey:
                 if not self.hotkey_manager.set_hotkey(hotkey):
-                    self.save_error.setText(t("err_hotkey"))
+                    self._set_status("err_hotkey")
                     return
                 rollback.callback(self.hotkey_manager.restore_hotkey, previous_hotkey)
             for provider_id, key in self.provider_keys.items():
@@ -3076,10 +3068,10 @@ class SettingsWindow(GlassWindow):
                 try:
                     old_key = get_api_key(provider_id, strict=True)
                 except Exception:
-                    self.save_error.setText(t("err_save"))
+                    self._set_status("err_save")
                     return
                 if not set_api_key(key, provider_id):
-                    self.save_error.setText(t("err_save"))
+                    self._set_status("err_save")
                     return
                 rollback.callback(set_api_key, old_key, provider_id)
 
@@ -3088,11 +3080,11 @@ class SettingsWindow(GlassWindow):
                 wanted = self.autostart_check.isChecked()
                 if wanted != previous:
                     if not set_autostart(wanted):
-                        self.save_error.setText(t("err_save"))
+                        self._set_status("err_save")
                         return
                     rollback.callback(set_autostart, previous)
             if not save_config(config):
-                self.save_error.setText(t("err_save"))
+                self._set_status("err_save")
                 return
             rollback.pop_all()
 

@@ -10,6 +10,7 @@ All notable changes to Verba will be documented in this file.
 - Add instructions about code access, plugin use, verification, and reply length
   directly on the Prompt tab. Verba remembers these choices locally.
 - Review the generated prompt in a larger answer window alongside the original task.
+- Settings uses two aligned columns and keeps controls in place when an error appears.
 - Clear correction highlights when switching actions.
 
 ## v1.1.1 - 2026-12-04
