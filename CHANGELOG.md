@@ -9,7 +9,7 @@ All notable changes to Verba will be documented in this file.
   asks the receiving agent to give its answer and conclusions in the original language.
 - Add instructions about code access, plugin use, verification, and reply length
   directly on the Prompt tab. Verba remembers these choices locally.
-- Review the generated prompt in a larger answer window alongside the original task.
+- Read results in a larger answer window in all three modes. Press F11 to expand or restore it.
 - Settings uses two aligned columns and keeps controls in place when an error appears.
 - Clear correction highlights when switching actions.
 

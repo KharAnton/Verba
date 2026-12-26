@@ -375,19 +375,46 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(before, [field.geometry() for field in left])
             settings.close()
 
-    def test_prompt_answer_uses_the_free_side_of_the_editor(self):
+    def test_preview_fits_the_screen_and_uses_the_free_side_of_the_editor(self):
+        layout = verba.AnswerWindow._preview_geometry
+        screen = QRect(0, 0, 1440, 900)
+        for x, expected_x in ((20, 560), (880, 120)):
+            editor = QRect(x, 360, *verba.EDITOR_SIZE)
+            preview = layout(screen, editor)
+            self.assertEqual(preview, QRect(expected_x, 220, 760, 660))
+            self.assertFalse(preview.intersects(editor))
+        for screen, editor in (
+            (QRect(-1280, 0, 1280, 688), QRect(-560, 148, 540, 520)),
+            (QRect(0, 0, 1024, 600), QRect(464, 60, 540, 520)),
+            (QRect(0, 0, 720, 1280), QRect(160, 740, 540, 520)),
+            (QRect(0, 0, 720, 1280), QRect(10, 10, 540, 520)),
+            (QRect(0, 0, 640, 480), None),
+        ):
+            preview = layout(screen, editor)
+            self.assertTrue(screen.contains(preview))
+            self.assertGreaterEqual(preview.width(), min(700, screen.width()))
+            self.assertEqual(preview.height(), min(660, screen.height()))
+            if editor and (screen.width() >= 1280 or screen.height() >= 1280):
+                self.assertFalse(preview.intersects(editor))
+
+    def test_preview_can_expand_and_restore_without_losing_text_in_all_modes(self):
         answer = verba.AnswerWindow()
         self.addCleanup(answer.close)
-        editor = Mock()
-        editor.screen.return_value.availableGeometry.return_value = QRect(0, 0, 1440, 900)
-        editor.width.return_value, editor.height.return_value = verba.EDITOR_SIZE
-        editor.y.return_value = 120
-        for x, expected_x in ((20, 560), (880, 340)):
-            editor.x.return_value = x
-            editor.geometry.return_value = QRect(x, 120, *verba.EDITOR_SIZE)
-            answer.show_result("prompt", "Example", editor)
-            self.assertEqual((answer.x(), answer.y()), (expected_x, 120))
-            self.assertEqual(answer.width(), editor.width())
+        text = "An example with multiple lines.\n" * 60
+        for mode in verba.MODE_ACTIONS:
+            answer.show_result(mode, text)
+            QApplication.processEvents()
+            screen = answer.screen().availableGeometry()
+            normal = answer.geometry()
+            self.assertEqual(normal.size(), verba.AnswerWindow._preview_geometry(screen, None).size())
+            self.assertEqual(answer.text_view.font().pixelSize(), 16)
+            answer.expand_btn.click()
+            self.assertEqual(answer.geometry(), screen)
+            self.assertEqual(answer.expand_btn.toolTip(), verba.t("tip_restore"))
+            QTest.keyClick(answer.text_view, Qt.Key.Key_F11)
+            self.assertEqual(answer.geometry(), normal)
+            self.assertEqual(answer.expand_btn.toolTip(), verba.t("tip_expand"))
+            self.assertEqual(answer.text_view.toPlainText(), text)
 
     def test_prompt_options_persist_without_saving_submitted_text(self):
         config = verba.normalize_config({"show_prompt": True})
@@ -471,12 +498,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(answers[0], ["prompt", prompt])
         self.assertEqual(answer.title_label.text(), verba.t("answer_title_prompt"))
         self.assertEqual(answer.text_view.toPlainText(), prompt)
-        self.assertEqual(answer.size(), editor.size())
+        preview_size = answer.size()
         self.assertEqual(editor._source_text(), source)
         self.assertFalse(editor.text_edit.extraSelections())
         answer.show_result("translation", "Result")
         self.assertEqual(answer.title_label.text(), verba.t("answer_title_translation"))
-        self.assertLess(answer.height(), editor.height())
+        self.assertEqual(answer.size(), preview_size)
 
     def test_disabling_prompt_during_a_request_does_not_offer_to_retry_in_another_mode(self):
         config = verba.normalize_config({"show_prompt": True, "default_mode": "translation"})

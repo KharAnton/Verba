@@ -116,9 +116,10 @@ See the full installation guide in [docs/INSTALL.md](docs/INSTALL.md).
 5. Press `Ctrl + Enter`.
 6. Paste the result with `Ctrl + V`.
 
-Tick `Show answer` to see the result in a separate window, with the corrected words highlighted in
-your original text. Hover over the character count to see the model's input limit after Verba
-determines it.
+Tick `Show answer` to see the result in a separate window. Press `F11` in the answer
+window to expand it or restore its size. When correcting text, Verba highlights changed
+words in the original. Hover over the character count to see the model's input limit
+after Verba determines it.
 
 You can change the provider, API key, model, default action, translation language, hotkey,
 interface language, whether the answer window opens by default, and whether Verba starts with

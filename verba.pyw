@@ -25,6 +25,7 @@ from PyQt6.QtCore import (
     QPoint,
     QPointF,
     QPropertyAnimation,
+    QRect,
     QRunnable,
     QStandardPaths,
     Qt,
@@ -339,6 +340,8 @@ TR = {
         "tip_settings": "Налаштування",
         "tip_support": "Підтримати",
         "tip_close": "Закрити",
+        "tip_expand": "Розгорнути відповідь (F11)",
+        "tip_restore": "Відновити розмір (F11)",
         "settings_title": "Налаштування",
         "lbl_provider": "Провайдер",
         "lbl_api_key": "API-ключ",
@@ -441,6 +444,8 @@ TR = {
         "tip_settings": "Settings",
         "tip_support": "Support",
         "tip_close": "Close",
+        "tip_expand": "Expand answer (F11)",
+        "tip_restore": "Restore size (F11)",
         "settings_title": "Settings",
         "lbl_provider": "Provider",
         "lbl_api_key": "API key",
@@ -1145,7 +1150,7 @@ TEXT_EDIT_STYLE = """
         border: none;
         padding: 10px 4px 10px 12px;
         color: __COLOR__;
-        font-size: 15px;
+        font-size: __SIZE__px;
         selection-background-color: rgba(106,90,205,120);
     }
     QTextEdit::viewport { background: transparent; }
@@ -1163,8 +1168,8 @@ TEXT_EDIT_STYLE = """
 """
 
 
-def text_edit_style(color="#ffffff"):
-    return TEXT_EDIT_STYLE.replace("__COLOR__", color)
+def text_edit_style(color="#ffffff", font_size=15):
+    return TEXT_EDIT_STYLE.replace("__COLOR__", color).replace("__SIZE__", str(font_size))
 
 
 LABEL_STYLE = f"QLabel {{ background: transparent; color: {C_LABEL}; font-size: 12px; }}"
@@ -2074,7 +2079,7 @@ def make_title_label(text):
     )
 
 
-def make_text_panel(read_only=False, color="#ffffff"):
+def make_text_panel(read_only=False, color="#ffffff", font_size=15):
     """Rounded text area: radius 16, padding 14/16, thin scrollbar."""
     wrap = QFrame()
     wrap.setObjectName("textWrap")
@@ -2087,7 +2092,7 @@ def make_text_panel(read_only=False, color="#ffffff"):
     edit.setAcceptRichText(False)
     edit.setReadOnly(read_only)
     edit.document().setDocumentMargin(4)
-    edit.setStyleSheet(text_edit_style(color))
+    edit.setStyleSheet(text_edit_style(color, font_size))
     wrap_layout.addWidget(edit)
     return wrap, edit
 
@@ -2533,14 +2538,15 @@ class AnswerWindow(GlassWindow):
     """Shows the result when "Show answer" is ticked."""
 
     done = pyqtSignal()
-    COMPACT_SIZE = (420, 340)
+    PREVIEW_SIZE = (760, 660)
 
     def __init__(self):
-        super().__init__(*self.COMPACT_SIZE)
+        super().__init__(*self.PREVIEW_SIZE)
         self._text = ""
+        self._restore_geometry = None
 
         layout = QVBoxLayout(self.container)
-        layout.setContentsMargins(20, 16, 20, 20)
+        layout.setContentsMargins(24, 16, 24, 24)
         layout.setSpacing(12)
 
         self.badge = make_label(
@@ -2548,14 +2554,18 @@ class AnswerWindow(GlassWindow):
             f"background: rgba(255,255,255,20); color: {C_TEXT_SECONDARY};"
             " font-size: 11px; border-radius: 10px; padding: 3px 10px;",
         )
+        self.expand_btn = make_icon_button("□", t("tip_expand"))
+        self.expand_btn.clicked.connect(self._toggle_expanded)
+        self.expand_shortcut = QShortcut(QKeySequence("F11"), self)
+        self.expand_shortcut.activated.connect(self._toggle_expanded)
         self.close_btn = make_icon_button("✕", t("tip_close"), CLOSE_BTN_STYLE)
         self.close_btn.clicked.connect(self.hide)
-        header = self._header("", [self.badge, self.close_btn])
+        header = self._header("", [self.badge, self.expand_btn, self.close_btn])
         header.layout().setSpacing(8)
         header.setFixedHeight(30)
         layout.addWidget(header)
 
-        self.text_wrap, self.text_view = make_text_panel(read_only=True, color=C_TEXT_STRONG)
+        self.text_wrap, self.text_view = make_text_panel(read_only=True, color=C_TEXT_STRONG, font_size=16)
         self.text_view.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
@@ -2572,50 +2582,66 @@ class AnswerWindow(GlassWindow):
         self.done_btn.clicked.connect(self._finish)
         for btn in (self.copy_btn, self.done_btn):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFixedHeight(40)
+            btn.setFixedHeight(46)
             row.addWidget(btn, 1)
         layout.addLayout(row)
 
     def show_result(self, mode, text, anchor=None):
-        is_prompt = mode == "prompt"
-        width, height = EDITOR_SIZE if is_prompt else self.COMPACT_SIZE
-        if is_prompt and anchor is not None and anchor.isVisible():
-            screen = (anchor.screen() or QApplication.primaryScreen()).availableGeometry()
-            space = max(anchor.x() - screen.left(), screen.right() - anchor.geometry().right())
-            width = max(self.COMPACT_SIZE[0], min(width, space))
-        self._set_window_size(width, height)
-        margin = 24 if is_prompt else 20
-        self.container.layout().setContentsMargins(margin, 16, margin, margin)
-        for button in (self.copy_btn, self.done_btn):
-            button.setFixedHeight(46 if is_prompt else 40)
+        visible = anchor is not None and anchor.isVisible()
+        screen = (anchor.screen() if visible else None) or QApplication.primaryScreen()
+        area = self._preview_geometry(screen.availableGeometry(), anchor.geometry() if visible else None)
+        self._restore_geometry = None
+        self._apply_geometry(area)
         self._text = text or ""
         self.title_label.setText(t(f"answer_title_{mode}"))
         self.text_view.setPlainText(self._text)
-        apply_line_height(self.text_view, 140 if is_prompt else 160)
+        apply_line_height(self.text_view, 145)
         self.text_view.verticalScrollBar().setValue(0)
         self.badge.show()
-        self._place_near(anchor)
         self.show()
         self.fade_in()
         self.activateWindow()
         self.raise_()
         self.done_btn.setFocus()
 
-    def _place_near(self, anchor):
-        if anchor is None or not anchor.isVisible():
-            self.center_on_screen()
-            return
-        screen = (anchor.screen() or QApplication.primaryScreen()).availableGeometry()
-        x = anchor.x() - self.width()
-        y = anchor.y() + anchor.height() - self.height()
-        if x < screen.left():
-            x = anchor.x() + anchor.width()
-            if x + self.width() > screen.right() + 1:
-                x -= self.width()
-                y = anchor.y() - self.height()
-        x = max(screen.left(), min(x, screen.right() + 1 - self.width()))
-        y = max(screen.top(), min(y, screen.bottom() + 1 - self.height()))
-        self.move(x, y)
+    @classmethod
+    def _preview_geometry(cls, screen, editor):
+        width = min(cls.PREVIEW_SIZE[0], screen.width())
+        height = min(cls.PREVIEW_SIZE[1], screen.height())
+        area = QRect(0, 0, width, height)
+        area.moveCenter(screen.center())
+        if editor is None:
+            return area
+
+        # Prefer side-by-side reading, but keep the answer legible on narrow displays.
+        left = editor.left() - screen.left()
+        right = screen.right() - editor.right()
+        if max(left, right) >= EDITOR_SIZE[0]:
+            area.setWidth(min(width, max(left, right)))
+            area.moveLeft(editor.left() - area.width() if left >= area.width() else editor.right() + 1)
+            area.moveBottom(max(screen.top() + height - 1, min(editor.bottom(), screen.bottom())))
+        elif editor.top() - screen.top() >= height:
+            area.moveBottom(editor.top() - 1)
+        elif screen.bottom() - editor.bottom() >= height:
+            area.moveTop(editor.bottom() + 1)
+        return area
+
+    def _apply_geometry(self, area):
+        self._set_window_size(area.width(), area.height())
+        self.move(area.topLeft())
+        expanded = self._restore_geometry is not None
+        label = t("tip_restore" if expanded else "tip_expand")
+        self.expand_btn.setText("❐" if expanded else "□")
+        self.expand_btn.setToolTip(label)
+        self.expand_btn.setAccessibleName(label)
+
+    def _toggle_expanded(self):
+        if self._restore_geometry is None:
+            self._restore_geometry = self.geometry()
+            area = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        else:
+            area, self._restore_geometry = self._restore_geometry, None
+        self._apply_geometry(area)
 
     def _copy_again(self):
         QApplication.clipboard().setText(self._text)
