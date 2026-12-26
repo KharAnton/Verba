@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import httpx2
 import openai
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtTest import QSignalSpy, QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -268,6 +269,12 @@ class WindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication([])
+        # Qt's offscreen backend can miss the Windows font directory and measure
+        # every character as a square. Use the same Segoe UI faces as the app.
+        if cls.app.platformName() == "offscreen" and "WINDIR" in os.environ:
+            fonts = Path(os.environ["WINDIR"], "Fonts")
+            for name in ("segoeui.ttf", "segoeuib.ttf"):
+                QFontDatabase.addApplicationFont(str(fonts / name))
 
     def test_prompt_settings_only_take_effect_on_save_and_keep_editor_text(self):
         config = verba.normalize_config({"default_language": "Polish"})
